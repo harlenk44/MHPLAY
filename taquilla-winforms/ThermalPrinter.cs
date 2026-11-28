@@ -1,0 +1,348 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Printing;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace MHplayTaquilla
+{
+    public static class ThermalPrinter
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+        private class DOCINFOA
+        {
+            [MarshalAs(UnmanagedType.LPStr)] public string pDocName;
+            [MarshalAs(UnmanagedType.LPStr)] public string pOutputFile;
+            [MarshalAs(UnmanagedType.LPStr)] public string pDataType;
+        }
+
+        [DllImport("winspool.Drv", EntryPoint = "OpenPrinterA", SetLastError = true, CharSet = CharSet.Ansi, ExactSpelling = true)]
+        private static extern bool OpenPrinter([MarshalAs(UnmanagedType.LPStr)] string szPrinter, out IntPtr hPrinter, IntPtr pd);
+
+        [DllImport("winspool.Drv", EntryPoint = "ClosePrinter", SetLastError = true, ExactSpelling = true)]
+        private static extern bool ClosePrinter(IntPtr hPrinter);
+
+        [DllImport("winspool.Drv", EntryPoint = "StartDocPrinterA", SetLastError = true, CharSet = CharSet.Ansi, ExactSpelling = true)]
+        private static extern bool StartDocPrinter(IntPtr hPrinter, int level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOA di);
+
+        [DllImport("winspool.Drv", EntryPoint = "EndDocPrinter", SetLastError = true, ExactSpelling = true)]
+        private static extern bool EndDocPrinter(IntPtr hPrinter);
+
+        [DllImport("winspool.Drv", EntryPoint = "StartPagePrinter", SetLastError = true, ExactSpelling = true)]
+        private static extern bool StartPagePrinter(IntPtr hPrinter);
+
+        [DllImport("winspool.Drv", EntryPoint = "EndPagePrinter", SetLastError = true, ExactSpelling = true)]
+        private static extern bool EndPagePrinter(IntPtr hPrinter);
+
+        [DllImport("winspool.Drv", EntryPoint = "WritePrinter", SetLastError = true, ExactSpelling = true)]
+        private static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, int dwCount, out int dwWritten);
+
+        public static List<string> GetInstalledPrinters()
+        {
+            var list = new List<string>();
+            foreach (string name in PrinterSettings.InstalledPrinters)
+            {
+                list.Add(name);
+            }
+            return list;
+        }
+
+        public static string ResolvePrinterName(string configuredName)
+        {
+            if (!string.IsNullOrWhiteSpace(configuredName))
+            {
+                foreach (string p in PrinterSettings.InstalledPrinters)
+                {
+                    if (string.Equals(p, configuredName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return p;
+                    }
+                }
+            }
+
+            var ps = new PrinterSettings();
+            if (!string.IsNullOrWhiteSpace(ps.PrinterName))
+            {
+                return ps.PrinterName;
+            }
+            return null;
+        }
+
+        public static void PrintTicket(Ticket ticket, ServerPrinterSettings settings, LocalConfig localCfg)
+        {
+            string printerName = ResolvePrinterName(localCfg != null ? localCfg.PrinterName : null);
+            if (string.IsNullOrEmpty(printerName))
+            {
+                throw new Exception("No hay ninguna impresora instalada o seleccionada en Windows.");
+            }
+
+            int copies = (settings != null && settings.copies >= 1 && settings.copies <= 5) ? settings.copies : 1;
+            bool rawEscPos = localCfg == null || localCfg.UseRawEscPos;
+
+            for (int c = 0; c < copies; c++)
+            {
+                if (rawEscPos)
+                {
+                    byte[] payload = BuildEscPosBytes(ticket, settings);
+                    SendRawBytesToPrinter(printerName, payload, "MHplay Ticket " + ticket.serial);
+                }
+                else
+                {
+                    PrintSilentGdi(printerName, ticket, settings);
+                }
+            }
+        }
+
+        private static string RemoveAccents(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            string normalized = text.Normalize(NormalizationForm.FormD);
+            var sb = new StringBuilder();
+            foreach (char ch in normalized)
+            {
+                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) !=
+                    System.Globalization.UnicodeCategory.NonSpacingMark)
+                {
+                    if (ch >= 32 && ch <= 126) sb.Append(ch);
+                    else if (ch == '\n' || ch == '\r') sb.Append(ch);
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string PadLine(string left, string right, int width)
+        {
+            string l = RemoveAccents(left);
+            string r = RemoveAccents(right);
+            int space = width - l.Length - r.Length;
+            if (space < 1)
+            {
+                int maxLeft = Math.Max(4, width - r.Length - 1);
+                if (l.Length > maxLeft) l = l.Substring(0, maxLeft);
+                space = Math.Max(1, width - l.Length - r.Length);
+            }
+            return l + new string(' ', space) + r;
+        }
+
+        public static byte[] BuildEscPosBytes(Ticket ticket, ServerPrinterSettings settings)
+        {
+            int width = (settings != null && settings.paper_width == "80mm") ? 48 : 32;
+            string divider = new string('-', width);
+            string title = (settings != null && !string.IsNullOrWhiteSpace(settings.header_title))
+                ? settings.header_title : "MHPLAY TAQUILLA";
+            string subtitle = (settings != null && !string.IsNullOrWhiteSpace(settings.header_subtitle))
+                ? settings.header_subtitle : "Taquilla Oficial de Animalitos";
+            string footer = (settings != null && !string.IsNullOrWhiteSpace(settings.footer_note))
+                ? settings.footer_note : "Conserve su ticket. Valido por 3 dias.";
+
+            var bytes = new List<byte>();
+            Action<byte[]> addBytes = delegate(byte[] b) { bytes.AddRange(b); };
+            Action<string> addLine = delegate(string s)
+            {
+                bytes.AddRange(Encoding.ASCII.GetBytes(RemoveAccents(s) + "\n"));
+            };
+
+            // ESC @ (Init)
+            addBytes(new byte[] { 0x1B, 0x40 });
+            // Center + Bold + Double Height for header
+            addBytes(new byte[] { 0x1B, 0x61, 0x01 });
+            addBytes(new byte[] { 0x1B, 0x45, 0x01 });
+            addBytes(new byte[] { 0x1D, 0x21, 0x01 });
+            addLine(title.ToUpperInvariant());
+            addBytes(new byte[] { 0x1D, 0x21, 0x00 });
+            addBytes(new byte[] { 0x1B, 0x45, 0x00 });
+            addLine(subtitle);
+            addLine(divider);
+
+            // Left align ticket metadata
+            addBytes(new byte[] { 0x1B, 0x61, 0x00 });
+            addLine(PadLine("SERIAL:", ticket.serial ?? "", width));
+            addLine(PadLine("PIN:", ticket.verification_code ?? "", width));
+            addLine(PadLine("AGENCIA:", (ticket.agency_name ?? "") + " (" + (ticket.agency_code ?? "") + ")", width));
+            string created = ticket.created_at ?? "";
+            if (created.Length > 19) created = created.Substring(0, 19);
+            addLine(PadLine("FECHA:", created, width));
+            addLine(divider);
+
+            // Group by product + draw_time
+            var groups = new Dictionary<string, List<TicketItem>>();
+            var order = new List<string>();
+            if (ticket.items != null)
+            {
+                foreach (TicketItem item in ticket.items)
+                {
+                    string gKey = (item.product_name ?? "") + " | " + FormatHelpers.FormatDrawTime12h(item.draw_time);
+                    if (!groups.ContainsKey(gKey))
+                    {
+                        groups[gKey] = new List<TicketItem>();
+                        order.Add(gKey);
+                    }
+                    groups[gKey].Add(item);
+                }
+            }
+
+            foreach (string gKey in order)
+            {
+                addBytes(new byte[] { 0x1B, 0x45, 0x01 });
+                addLine(gKey);
+                addBytes(new byte[] { 0x1B, 0x45, 0x00 });
+                foreach (TicketItem item in groups[gKey])
+                {
+                    string left = "#" + item.animal_number + " " + item.animal_name;
+                    string right = FormatHelpers.FormatMoney(item.amount, ticket.currency);
+                    addLine(PadLine(left, right, width));
+                }
+            }
+
+            addLine(divider);
+            addBytes(new byte[] { 0x1B, 0x45, 0x01 });
+            addLine(PadLine("TOTAL:", FormatHelpers.FormatMoney(ticket.total_amount, ticket.currency), width));
+            if (ticket.total_prize > 0)
+            {
+                addLine(PadLine("PREMIO:", FormatHelpers.FormatMoney(ticket.total_prize, ticket.currency), width));
+            }
+            addBytes(new byte[] { 0x1B, 0x45, 0x00 });
+            addLine(divider);
+
+            // Footer centered
+            addBytes(new byte[] { 0x1B, 0x61, 0x01 });
+            if (settings == null || settings.show_qr == 1)
+            {
+                addLine("[" + (ticket.serial ?? "") + " / " + (ticket.verification_code ?? "") + "]");
+            }
+            addLine(footer);
+            addLine("");
+            addLine("");
+            addLine("");
+
+            // Partial paper cut (GS V 66 0)
+            addBytes(new byte[] { 0x1D, 0x56, 0x42, 0x00 });
+            return bytes.ToArray();
+        }
+
+        private static void SendRawBytesToPrinter(string printerName, byte[] bytes, string docTitle)
+        {
+            IntPtr hPrinter = IntPtr.Zero;
+            var di = new DOCINFOA
+            {
+                pDocName = docTitle,
+                pDataType = "RAW"
+            };
+
+            if (!OpenPrinter(printerName, out hPrinter, IntPtr.Zero))
+            {
+                throw new Exception("No se pudo abrir la impresora '" + printerName + "'. Verifica que este conectada.");
+            }
+
+            try
+            {
+                if (!StartDocPrinter(hPrinter, 1, di))
+                {
+                    throw new Exception("No se pudo iniciar trabajo de impresion RAW en '" + printerName + "'.");
+                }
+                try
+                {
+                    if (!StartPagePrinter(hPrinter))
+                    {
+                        throw new Exception("No se pudo iniciar pagina termica.");
+                    }
+                    try
+                    {
+                        IntPtr pUnmanaged = Marshal.AllocCoTaskMem(bytes.Length);
+                        try
+                        {
+                            Marshal.Copy(bytes, 0, pUnmanaged, bytes.Length);
+                            int written = 0;
+                            if (!WritePrinter(hPrinter, pUnmanaged, bytes.Length, out written))
+                            {
+                                throw new Exception("Error al escribir bytes ESC/POS a la impresora.");
+                            }
+                        }
+                        finally
+                        {
+                            Marshal.FreeCoTaskMem(pUnmanaged);
+                        }
+                    }
+                    finally
+                    {
+                        EndPagePrinter(hPrinter);
+                    }
+                }
+                finally
+                {
+                    EndDocPrinter(hPrinter);
+                }
+            }
+            finally
+            {
+                ClosePrinter(hPrinter);
+            }
+        }
+
+        private static void PrintSilentGdi(string printerName, Ticket ticket, ServerPrinterSettings settings)
+        {
+            int cols = (settings != null && settings.paper_width == "80mm") ? 46 : 32;
+            string divider = new string('-', cols);
+            var lines = new List<string>();
+
+            string title = (settings != null && !string.IsNullOrWhiteSpace(settings.header_title))
+                ? settings.header_title : "MHPLAY TAQUILLA";
+            string subtitle = (settings != null && !string.IsNullOrWhiteSpace(settings.header_subtitle))
+                ? settings.header_subtitle : "Taquilla Oficial de Animalitos";
+            string footer = (settings != null && !string.IsNullOrWhiteSpace(settings.footer_note))
+                ? settings.footer_note : "Conserve su ticket. Valido por 3 dias.";
+
+            lines.Add(title.ToUpperInvariant());
+            lines.Add(subtitle);
+            lines.Add(divider);
+            lines.Add(PadLine("SERIAL:", ticket.serial ?? "", cols));
+            lines.Add(PadLine("PIN:", ticket.verification_code ?? "", cols));
+            lines.Add(PadLine("AGENCIA:", ticket.agency_name ?? "", cols));
+            string created = ticket.created_at ?? "";
+            if (created.Length > 19) created = created.Substring(0, 19);
+            lines.Add(PadLine("FECHA:", created, cols));
+            lines.Add(divider);
+
+            if (ticket.items != null)
+            {
+                foreach (TicketItem item in ticket.items)
+                {
+                    lines.Add((item.product_code ?? "") + " " + FormatHelpers.FormatDrawTime12h(item.draw_time));
+                    lines.Add(PadLine("#" + item.animal_number + " " + item.animal_name, FormatHelpers.FormatMoney(item.amount, ticket.currency), cols));
+                }
+            }
+
+            lines.Add(divider);
+            lines.Add(PadLine("TOTAL:", FormatHelpers.FormatMoney(ticket.total_amount, ticket.currency), cols));
+            if (ticket.total_prize > 0)
+            {
+                lines.Add(PadLine("PREMIO:", FormatHelpers.FormatMoney(ticket.total_prize, ticket.currency), cols));
+            }
+            lines.Add(divider);
+            lines.Add(footer);
+
+            PrintDocument pd = new PrintDocument();
+            pd.PrinterSettings.PrinterName = printerName;
+            pd.PrintController = new StandardPrintController(); // 100% silencioso, sin cuadro de dialogo
+            pd.DocumentName = "MHplay-" + (ticket.serial ?? "ticket");
+
+            float fontSize = (settings != null && settings.paper_width == "80mm") ? 9f : 7.5f;
+            pd.PrintPage += delegate(object sender, PrintPageEventArgs e)
+            {
+                using (Font f = new Font("Consolas", fontSize, FontStyle.Regular))
+                {
+                    float y = 4f;
+                    float lineHeight = f.GetHeight(e.Graphics) + 1.5f;
+                    foreach (string line in lines)
+                    {
+                        e.Graphics.DrawString(line, f, Brushes.Black, 4f, y);
+                        y += lineHeight;
+                    }
+                }
+                e.HasMorePages = false;
+            };
+            pd.Print();
+        }
+    }
+}
