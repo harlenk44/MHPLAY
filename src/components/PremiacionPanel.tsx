@@ -5,6 +5,8 @@ import {
   formatDrawTime12h,
   formatMoney,
   getLocalTodayISO,
+  isTripleProduct,
+  normalizeTripleNumber,
   type DrawResult,
   type LotteryProduct,
   type Role,
@@ -54,10 +56,15 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
   }, [filterDate]);
 
   useEffect(() => {
-    if (selectedProduct && !selectedProduct.draw_times.includes(drawTime)) {
+    if (!selectedProduct) return;
+    if (!selectedProduct.draw_times.includes(drawTime)) {
       setDrawTime(selectedProduct.draw_times[0] ?? '09:00');
     }
-    if (selectedProduct && !selectedProduct.animals.some((a) => a.number === winningNumber)) {
+    if (isTripleProduct(selectedProduct)) {
+      if (!/^\d{1,3}$/.test(winningNumber.trim())) {
+        setWinningNumber('000');
+      }
+    } else if (!selectedProduct.animals.some((a) => a.number === winningNumber)) {
       setWinningNumber(selectedProduct.animals[0]?.number ?? '0');
     }
   }, [selectedProduct, drawTime, winningNumber]);
@@ -66,13 +73,20 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
     e.preventDefault();
     if (!selectedProduct) return;
     setError(null);
+    const finalWinningNumber = isTripleProduct(selectedProduct)
+      ? normalizeTripleNumber(winningNumber)
+      : winningNumber;
+    if (isTripleProduct(selectedProduct) && !/^\d{3}$/.test(finalWinningNumber)) {
+      setError('Ingresa un triple ganador válido de 3 dígitos (000 a 999).');
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await api.publishDraw({
         product_id: selectedProduct.id,
         draw_date: drawDate,
         draw_time: drawTime,
-        winning_number: winningNumber,
+        winning_number: finalWinningNumber,
       });
       setLastPublished(res.draw);
       await loadDraws(filterDate);
@@ -159,19 +173,34 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-300">
-                Animalito Ganador
+                {isTripleProduct(selectedProduct) ? 'Triple Ganador (000–999)' : 'Animalito Ganador'}
               </label>
-              <select
-                value={winningNumber}
-                onChange={(e) => setWinningNumber(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
-              >
-                {selectedProduct.animals.map((a) => (
-                  <option key={a.number} value={a.number}>
-                    #{a.number} — {a.name}
-                  </option>
-                ))}
-              </select>
+              {isTripleProduct(selectedProduct) ? (
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={3}
+                  required
+                  value={winningNumber}
+                  onChange={(e) =>
+                    setWinningNumber(e.target.value.replace(/\D/g, '').slice(0, 3))
+                  }
+                  placeholder="Ej. 123"
+                  className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm font-bold tracking-widest text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
+                />
+              ) : (
+                <select
+                  value={winningNumber}
+                  onChange={(e) => setWinningNumber(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
+                >
+                  {selectedProduct.animals.map((a) => (
+                    <option key={a.number} value={a.number}>
+                      #{a.number} — {a.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
 
@@ -241,7 +270,7 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
               <tr>
                 <th className="px-4 py-3.5">Fecha / Hora</th>
                 <th className="px-4 py-3.5">Producto</th>
-                <th className="px-4 py-3.5">Animalito Ganador</th>
+                <th className="px-4 py-3.5">Número / Jugada Ganadora</th>
                 <th className="px-4 py-3.5 text-right">Tickets Ganadores</th>
                 <th className="px-4 py-3.5 text-right">Total Premios</th>
                 <th className="px-4 py-3.5">Publicado por</th>

@@ -18,15 +18,19 @@ export interface HierarchyNode {
   commission_pct: number;
   max_bet_limit: number;
   active: number;
+  device_id?: string | null;
+  locked_at?: string | null;
   created_at: string;
 }
+
+export type AnimalSet = 'standard_38' | 'extended_77' | 'custom' | 'triple_1000';
 
 export interface LotteryProduct {
   id: number;
   code: string;
   name: string;
   payout_multiplier: number;
-  animal_set: 'standard_38' | 'extended_77' | 'custom';
+  animal_set: AnimalSet;
   animals: AnimalitoEntry[];
   draw_times: string[];
   close_minutes_before: number;
@@ -103,6 +107,66 @@ export interface PrinterSettings {
   auto_print: number;
   show_qr: number;
   copies: number;
+}
+
+export interface TopeJugada {
+  id: number;
+  nodo_id: number | null;
+  nodo_nombre: string | null;
+  nodo_rol: Role | null;
+  producto_id: number | null;
+  producto_nombre: string | null;
+  producto_codigo?: string | null;
+  conjunto_animales?: AnimalSet | null;
+  numero_animal: string | null;
+  moneda: string;
+  porcentaje: number;
+  participa: number;
+  limite_minimo: number;
+  venta_fraccion: number;
+  monto_maximo: number;
+  limite_tiempo: number;
+  limite_final: number;
+  limite_terminal: number;
+  activo: boolean;
+  created_at: string;
+}
+
+export interface CupoRuleStatus {
+  tope_id: number;
+  nodo_id: number | null;
+  nodo_nombre: string | null;
+  nodo_rol: Role | null;
+  producto_id: number | null;
+  producto_nombre: string | null;
+  producto_codigo: string | null;
+  conjunto_animales: AnimalSet | null;
+  numero_animal: string | null;
+  monto_maximo: number;
+  pico_vendido: number;
+  pico_detalle: string | null;
+  total_vendido_dia: number;
+  porcentaje_pico: number;
+}
+
+export interface CupoHotPlay {
+  producto_id: number;
+  producto_nombre: string;
+  producto_codigo: string;
+  conjunto_animales: AnimalSet;
+  hora_sorteo: string;
+  numero_animal: string;
+  nombre_animal: string;
+  vendido_red: number;
+  cupo_mi_nivel: number;
+  disponible: number;
+  porcentaje: number;
+}
+
+export interface CuposStatusResponse {
+  date: string;
+  rules: CupoRuleStatus[];
+  hot_plays: CupoHotPlay[];
 }
 
 export interface HierarchyReportRow {
@@ -285,7 +349,7 @@ export interface DefaultProductSeed {
   code: string;
   name: string;
   payout_multiplier: number;
-  animal_set: 'standard_38' | 'extended_77';
+  animal_set: 'standard_38' | 'extended_77' | 'triple_1000';
   draw_times: string[];
 }
 
@@ -334,6 +398,48 @@ export const DEFAULT_LOTTERY_PRODUCTS: DefaultProductSeed[] = [
   },
 ];
 
+export const DEFAULT_TRIPLE_PRODUCTS: DefaultProductSeed[] = [
+  {
+    code: 'TA',
+    name: 'Trío Activo',
+    payout_multiplier: 600,
+    animal_set: 'triple_1000',
+    draw_times: DEFAULT_DRAW_HOURS_ON_HOUR,
+  },
+  {
+    code: 'TF',
+    name: 'Triple Fácil',
+    payout_multiplier: 600,
+    animal_set: 'triple_1000',
+    draw_times: ['13:00', '16:00', '19:00'],
+  },
+  {
+    code: 'TZ',
+    name: 'Triple Zulia',
+    payout_multiplier: 600,
+    animal_set: 'triple_1000',
+    draw_times: ['12:45', '16:45', '19:05'],
+  },
+  {
+    code: 'TC',
+    name: 'Triple Chance',
+    payout_multiplier: 600,
+    animal_set: 'triple_1000',
+    draw_times: ['13:00', '16:30', '19:00'],
+  },
+  {
+    code: 'TZM',
+    name: 'Triple Zamora',
+    payout_multiplier: 600,
+    animal_set: 'triple_1000',
+    draw_times: ['12:00', '16:00', '19:00'],
+  },
+];
+
+export function isTripleProduct(product: Pick<LotteryProduct, 'animal_set'>): boolean {
+  return product.animal_set === 'triple_1000';
+}
+
 export function formatDrawTime12h(time24: string): string {
   const parts = time24.split(':');
   if (parts.length !== 2) return time24;
@@ -354,6 +460,18 @@ export function normalizeAnimalNumber(raw: string): string {
   return parsed < 10 ? `0${parsed}` : String(parsed);
 }
 
+export function normalizeTripleNumber(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^\d{1,3}$/.test(trimmed)) return trimmed;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (Number.isNaN(parsed) || parsed < 0 || parsed > 999) return trimmed;
+  return String(parsed).padStart(3, '0');
+}
+
+export function normalizePlayNumber(raw: string, animalSet?: AnimalSet): string {
+  return animalSet === 'triple_1000' ? normalizeTripleNumber(raw) : normalizeAnimalNumber(raw);
+}
+
 export function getLocalTodayISO(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -369,3 +487,19 @@ export function formatMoney(amount: number, currency = 'Bs.'): string {
     maximumFractionDigits: 2,
   })}`;
 }
+
+export const ROULETTE_RED_NUMBERS = new Set<number>([
+  1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36,
+]);
+
+export type RouletteColor = 'green' | 'red' | 'black';
+
+export function getRouletteColor(animalNumber: string): RouletteColor {
+  const trimmed = animalNumber.trim();
+  if (trimmed === '0' || trimmed === '00') return 'green';
+  const num = Number.parseInt(trimmed, 10);
+  if (Number.isNaN(num) || num <= 0) return 'green';
+  if (num > 36) return num % 2 === 0 ? 'black' : 'red';
+  return ROULETTE_RED_NUMBERS.has(num) ? 'red' : 'black';
+}
+

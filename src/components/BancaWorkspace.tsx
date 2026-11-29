@@ -197,6 +197,7 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
           {activeView === 'jerarquia' && (
             <HierarchyPanel
               nodes={nodes}
+              products={products}
               currentUser={currentUser}
               onRefresh={onRefreshWorkspace}
             />

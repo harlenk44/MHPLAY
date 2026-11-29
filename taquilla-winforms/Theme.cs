@@ -26,6 +26,12 @@ namespace MHplayTaquilla
         public static readonly Color RoseText = Color.FromArgb(251, 113, 133);
         public static readonly Color RoseBg = Color.FromArgb(66, 24, 34);
 
+        public static readonly Color RouletteGreen = Color.FromArgb(4, 120, 87);
+        public static readonly Color RouletteRed = Color.FromArgb(185, 28, 28);
+        public static readonly Color RouletteBlack = Color.FromArgb(29, 34, 48);
+        public static readonly Color BlueAction = Color.FromArgb(29, 99, 184);
+        public static readonly Color IndigoAccent = Color.FromArgb(99, 102, 241);
+
         public static readonly Color TextPrimary = Color.FromArgb(241, 245, 249);
         public static readonly Color TextSecondary = Color.FromArgb(176, 190, 206);
         public static readonly Color TextMuted = Color.FromArgb(130, 148, 168);

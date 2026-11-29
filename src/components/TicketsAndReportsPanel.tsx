@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Ban,
   CheckCircle2,
@@ -16,6 +16,7 @@ import {
   formatDrawTime12h,
   formatMoney,
   getLocalTodayISO,
+  type HierarchyNode,
   type PrinterSettings,
   type SalesReportResponse,
   type Ticket,
@@ -63,6 +64,89 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
   const [loading, setLoading] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+  const [nodes, setNodes] = useState<HierarchyNode[]>([]);
+  const [reportLevelFilter, setReportLevelFilter] = useState<'all' | 'banca' | 'listero' | 'agencia'>('all');
+  const [reportBancaId, setReportBancaId] = useState<string>('all');
+  const [reportListeroId, setReportListeroId] = useState<string>('all');
+  const [reportAgenciaId, setReportAgenciaId] = useState<string>('all');
+
+  useEffect(() => {
+    api.getHierarchy().then((res) => setNodes(res.nodes || [])).catch(() => {});
+  }, []);
+
+  const isInSubtree = (targetId: number, rootId: number): boolean => {
+    if (targetId === rootId) return true;
+    let curr = nodes.find((n) => n.id === targetId)?.parent_id ?? null;
+    const visited = new Set<number>();
+    while (curr !== null && !visited.has(curr)) {
+      if (curr === rootId) return true;
+      visited.add(curr);
+      curr = nodes.find((n) => n.id === curr)?.parent_id ?? null;
+    }
+    return false;
+  };
+
+  const reportBancasOptions = useMemo(() => nodes.filter((n) => n.role === 'banca'), [nodes]);
+
+  const reportListerosOptions = useMemo(() => {
+    return nodes.filter((n) => {
+      if (n.role !== 'listero') return false;
+      if (reportBancaId === 'all') return true;
+      return isInSubtree(n.id, Number(reportBancaId));
+    });
+  }, [nodes, reportBancaId]);
+
+  const reportAgenciasOptions = useMemo(() => {
+    return nodes.filter((n) => {
+      if (n.role !== 'agencia') return false;
+      if (reportListeroId !== 'all') {
+        return isInSubtree(n.id, Number(reportListeroId));
+      }
+      if (reportBancaId !== 'all') {
+        return isInSubtree(n.id, Number(reportBancaId));
+      }
+      return true;
+    });
+  }, [nodes, reportBancaId, reportListeroId]);
+
+  const filteredReport = useMemo(() => {
+    if (!report) return null;
+    let rootId: number | null = null;
+    if (reportAgenciaId !== 'all') rootId = Number(reportAgenciaId);
+    else if (reportListeroId !== 'all') rootId = Number(reportListeroId);
+    else if (reportBancaId !== 'all') rootId = Number(reportBancaId);
+
+    const filteredByNode = report.by_node.filter((row) => {
+      if (rootId !== null) {
+        if (!isInSubtree(row.node_id, rootId)) return false;
+      }
+      if (reportLevelFilter !== 'all' && row.role !== reportLevelFilter) {
+        return false;
+      }
+      return true;
+    });
+
+    const summary = {
+      tickets_sold: filteredByNode.reduce((acc, r) => acc + r.tickets_sold, 0),
+      tickets_pending: filteredByNode.reduce((acc, r) => acc + r.tickets_pending, 0),
+      tickets_won: filteredByNode.reduce((acc, r) => acc + r.tickets_won, 0),
+      tickets_paid: filteredByNode.reduce((acc, r) => acc + r.tickets_paid, 0),
+      tickets_voided: filteredByNode.reduce((acc, r) => acc + r.tickets_voided, 0),
+      gross_sales: filteredByNode.reduce((acc, r) => acc + r.gross_sales, 0),
+      total_commission: filteredByNode.reduce((acc, r) => acc + r.commission_amount, 0),
+      prizes_generated: filteredByNode.reduce((acc, r) => acc + r.prizes_generated, 0),
+      prizes_paid: filteredByNode.reduce((acc, r) => acc + r.prizes_paid, 0),
+      prizes_unpaid: filteredByNode.reduce((acc, r) => acc + r.prizes_unpaid, 0),
+      net_profit: filteredByNode.reduce((acc, r) => acc + r.net_balance, 0),
+    };
+
+    return {
+      ...report,
+      summary,
+      by_node: filteredByNode,
+    };
+  }, [report, reportLevelFilter, reportBancaId, reportListeroId, reportAgenciaId, nodes]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -131,7 +215,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
   };
 
   const exportCsv = () => {
-    if (!report) return;
+    if (!filteredReport) return;
     const headers = [
       'Codigo',
       'Nombre',
@@ -148,7 +232,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
       'Premios_Por_Pagar',
       'Balance_Neto',
     ];
-    const rows = report.by_node.map((r) => [
+    const rows = filteredReport.by_node.map((r) => [
       r.code,
       `"${r.name.replace(/"/g, '""')}"`,
       ROLE_LABELS[r.role],
@@ -301,63 +385,145 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
       )}
 
       {/* TAB 1: SALES REPORT */}
-      {activeTab === 'ventas' && report && (
+      {activeTab === 'ventas' && report && filteredReport && (
         <div className="space-y-6">
+          {/* Cascading Hierarchy Filters for Reports */}
+          {mode === 'banca' && (
+            <div className="glass-surface flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 p-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-300">Nivel/Vista:</span>
+                <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141e28] p-0.5 text-xs">
+                  {(
+                    [
+                      {id: 'all', label: 'Toda la Red'},
+                      {id: 'banca', label: 'Solo Bancas'},
+                      {id: 'listero', label: 'Solo Listeros'},
+                      {id: 'agencia', label: 'Solo Agencias'},
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setReportLevelFilter(tab.id)}
+                      className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                        reportLevelFilter === tab.id
+                          ? 'bg-[#283645] text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <select
+                  value={reportBancaId}
+                  onChange={(e) => {
+                    setReportBancaId(e.target.value);
+                    setReportListeroId('all');
+                    setReportAgenciaId('all');
+                  }}
+                  className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  <option value="all">Todas las Bancas</option>
+                  {reportBancasOptions.map((b) => (
+                    <option key={b.id} value={String(b.id)}>
+                      Banca: {b.name} ({b.code})
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={reportListeroId}
+                  onChange={(e) => {
+                    setReportListeroId(e.target.value);
+                    setReportAgenciaId('all');
+                  }}
+                  className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  <option value="all">Todos los Listeros</option>
+                  {reportListerosOptions.map((l) => (
+                    <option key={l.id} value={String(l.id)}>
+                      Listero: {l.name} ({l.code})
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={reportAgenciaId}
+                  onChange={(e) => setReportAgenciaId(e.target.value)}
+                  className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  <option value="all">Todas las Agencias</option>
+                  {reportAgenciasOptions.map((a) => (
+                    <option key={a.id} value={String(a.id)}>
+                      Agencia: {a.name} ({a.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="text-xs text-slate-400 tabular-nums">
+                Mostrando {filteredReport.by_node.length} registros consolidados
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
             <div className="kpi-glow rounded-xl border border-white/10 p-4">
               <div className="text-xs text-slate-300">Ventas Brutas</div>
               <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
-                {formatMoney(report.summary.gross_sales)}
+                {formatMoney(filteredReport.summary.gross_sales)}
               </div>
               <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                {report.summary.tickets_sold} tickets vendidos
+                {filteredReport.summary.tickets_sold} tickets vendidos
               </div>
             </div>
             <div className="kpi-glow rounded-xl border border-white/10 p-4">
               <div className="text-xs text-slate-300">Comisiones</div>
               <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
-                {formatMoney(report.summary.total_commission)}
+                {formatMoney(filteredReport.summary.total_commission)}
               </div>
               <div className="mt-1 text-[11px] text-slate-400">Comisión de red</div>
             </div>
             <div className="kpi-glow rounded-xl border border-white/10 p-4">
               <div className="text-xs text-slate-300">Premios Generados</div>
               <div className="mt-1 font-mono text-lg font-bold text-amber-300 tabular-nums">
-                {formatMoney(report.summary.prizes_generated)}
+                {formatMoney(filteredReport.summary.prizes_generated)}
               </div>
               <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                {report.summary.tickets_won} tickets ganadores
+                {filteredReport.summary.tickets_won} tickets ganadores
               </div>
             </div>
             <div className="kpi-glow rounded-xl border border-white/10 p-4">
               <div className="text-xs text-slate-300">Premios Pagados</div>
               <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
-                {formatMoney(report.summary.prizes_paid)}
+                {formatMoney(filteredReport.summary.prizes_paid)}
               </div>
               <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                {report.summary.tickets_paid} pagados
+                {filteredReport.summary.tickets_paid} pagados
               </div>
             </div>
             <div className="kpi-glow rounded-xl border border-white/10 p-4">
               <div className="text-xs text-slate-300">Premios Por Pagar</div>
               <div className="mt-1 font-mono text-lg font-bold text-rose-400 tabular-nums">
-                {formatMoney(report.summary.prizes_unpaid)}
+                {formatMoney(filteredReport.summary.prizes_unpaid)}
               </div>
               <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                {report.summary.tickets_pending} pendientes de sorteo
+                {filteredReport.summary.tickets_pending} pendientes de sorteo
               </div>
             </div>
             <div className="kpi-glow rounded-xl border border-white/10 p-4">
               <div className="text-xs text-slate-300">Utilidad Neta</div>
               <div
                 className={`mt-1 font-mono text-lg font-bold tabular-nums ${
-                  report.summary.net_profit >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                  filteredReport.summary.net_profit >= 0 ? 'text-emerald-300' : 'text-rose-400'
                 }`}
               >
-                {formatMoney(report.summary.net_profit)}
+                {formatMoney(filteredReport.summary.net_profit)}
               </div>
               <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                {report.summary.tickets_voided} anulados
+                {filteredReport.summary.tickets_voided} anulados
               </div>
             </div>
           </div>
@@ -384,40 +550,48 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.08] font-mono tabular-nums">
-                    {report.by_node.map((row) => (
-                      <tr key={row.node_id} className="transition-colors hover:bg-white/[0.03]">
-                        <td className="px-4 py-3.5 font-sans">
-                          <div className="font-semibold text-white">{row.name}</div>
-                          <div className="text-[11px] text-slate-400">
-                            {row.code} · {ROLE_LABELS[row.role]} ({row.commission_pct}%)
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5 text-right text-slate-200">{row.tickets_sold}</td>
-                        <td className="px-4 py-3.5 text-right text-amber-300">
-                          {row.tickets_pending}
-                        </td>
-                        <td className="px-4 py-3.5 text-right text-emerald-300">
-                          {row.tickets_won}
-                        </td>
-                        <td className="px-4 py-3.5 text-right text-slate-200">{row.tickets_paid}</td>
-                        <td className="px-4 py-3.5 text-right font-semibold text-white">
-                          {formatMoney(row.gross_sales)}
-                        </td>
-                        <td className="px-4 py-3.5 text-right text-slate-300">
-                          {formatMoney(row.commission_amount)}
-                        </td>
-                        <td className="px-4 py-3.5 text-right text-amber-300">
-                          {formatMoney(row.prizes_generated)}
-                        </td>
-                        <td
-                          className={`px-4 py-3.5 text-right font-bold ${
-                            row.net_balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
-                          }`}
-                        >
-                          {formatMoney(row.net_balance)}
+                    {filteredReport.by_node.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="px-4 py-8 text-center text-slate-400 font-sans">
+                          No hay registros para la jerarquía seleccionada.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredReport.by_node.map((row) => (
+                        <tr key={row.node_id} className="transition-colors hover:bg-white/[0.03]">
+                          <td className="px-4 py-3.5 font-sans">
+                            <div className="font-semibold text-white">{row.name}</div>
+                            <div className="text-[11px] text-slate-400">
+                              {row.code} · {ROLE_LABELS[row.role]} ({row.commission_pct}%)
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-slate-200">{row.tickets_sold}</td>
+                          <td className="px-4 py-3.5 text-right text-amber-300">
+                            {row.tickets_pending}
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-emerald-300">
+                            {row.tickets_won}
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-slate-200">{row.tickets_paid}</td>
+                          <td className="px-4 py-3.5 text-right font-semibold text-white">
+                            {formatMoney(row.gross_sales)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-slate-300">
+                            {formatMoney(row.commission_amount)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-amber-300">
+                            {formatMoney(row.prizes_generated)}
+                          </td>
+                          <td
+                            className={`px-4 py-3.5 text-right font-bold ${
+                              row.net_balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                            }`}
+                          >
+                            {formatMoney(row.net_balance)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -441,7 +615,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.08] font-mono tabular-nums">
-                  {report.by_product.map((p) => (
+                  {filteredReport.by_product.map((p) => (
                     <tr key={p.product_id} className="transition-colors hover:bg-white/[0.03]">
                       <td className="px-4 py-3.5 font-sans font-semibold text-white">
                         {p.name}{' '}

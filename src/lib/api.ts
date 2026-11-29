@@ -1,5 +1,7 @@
 import type {
+  AnimalSet,
   AnimalitoEntry,
+  CuposStatusResponse,
   DrawResult,
   HierarchyNode,
   LotteryProduct,
@@ -7,42 +9,43 @@ import type {
   Role,
   SalesReportResponse,
   Ticket,
+  TopeJugada,
 } from '../shared/animalitos';
+import {getAuthToken, setAuthToken, supabase} from './supabase';
 
-// Session token held strictly in memory (never in localStorage or sessionStorage)
-let authToken: string | null = null;
+export {getAuthToken, setAuthToken};
 
-export function setAuthToken(token: string | null): void {
-  authToken = token;
-}
-
-export function getAuthToken(): string | null {
-  return authToken;
-}
-
-async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...((options.headers as Record<string, string>) || {}),
-  };
-  if (authToken) {
-    headers.Authorization = `Bearer ${authToken}`;
+export class SchemaNotMigratedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SchemaNotMigratedError';
   }
+}
 
-  const res = await fetch(path, {
-    ...options,
-    headers,
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as {error?: string}).error || `Error HTTP ${res.status}`);
+async function rpc<T>(fnName: string, params?: Record<string, unknown>): Promise<T> {
+  const {data, error} = await supabase.rpc(fnName, params ?? {});
+  if (error) {
+    const code = (error as {code?: string}).code || '';
+    const msg = error.message || 'Error al comunicarse con Supabase.';
+    if (
+      code === 'PGRST202' ||
+      code === 'PGRST205' ||
+      code === '42883' ||
+      msg.includes('Could not find the function') ||
+      msg.includes('Could not find the table')
+    ) {
+      throw new SchemaNotMigratedError(
+        'Falta ejecutar el script SQL 001_mhplay_schema.sql en el SQL Editor de tu proyecto Supabase.'
+      );
+    }
+    throw new Error(msg);
   }
   return data as T;
 }
 
 export const api = {
-  getAuthStatus: () => apiFetch<{needsSetup: boolean; hasEnvPasscode: boolean}>('/api/auth/status'),
+  getAuthStatus: () =>
+    rpc<{needsSetup: boolean; hasEnvPasscode: boolean}>('mhplay_auth_status'),
 
   setupSuperbanca: (payload: {
     superbancaName: string;
@@ -50,20 +53,29 @@ export const api = {
     password: string;
     seedStarterNetwork: boolean;
   }) =>
-    apiFetch<{token: string; user: HierarchyNode}>('/api/auth/setup', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+    rpc<{token: string; user: HierarchyNode}>('mhplay_setup_superbanca', {
+      p_superbanca_name: payload.superbancaName,
+      p_username: payload.username,
+      p_password: payload.password,
+      p_seed_starter_network: payload.seedStarterNetwork,
     }),
 
-  login: (username: string, password: string, portal?: 'banca' | 'taquilla') =>
-    apiFetch<{token: string; user: HierarchyNode}>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({username, password, portal}),
+  login: (username: string, password: string, portal?: 'banca' | 'taquilla', device_id?: string) =>
+    rpc<{token: string; user: HierarchyNode}>('mhplay_login', {
+      p_username: username,
+      p_password: password,
+      p_portal: portal ?? null,
+      p_device_id: device_id ?? null,
     }),
 
-  logout: () => apiFetch<{ok: boolean}>('/api/auth/logout', {method: 'POST'}),
+  releaseStation: (agenciaId: number) =>
+    rpc<{ok: boolean; message: string}>('mhplay_release_station', {
+      p_agencia_id: agenciaId,
+    }),
 
-  getHierarchy: () => apiFetch<{nodes: HierarchyNode[]}>('/api/hierarchy'),
+  logout: () => rpc<{ok: boolean}>('mhplay_logout'),
+
+  getHierarchy: () => rpc<{nodes: HierarchyNode[]}>('mhplay_get_hierarchy'),
 
   createNode: (payload: {
     name: string;
@@ -74,9 +86,14 @@ export const api = {
     commission_pct: number;
     max_bet_limit: number;
   }) =>
-    apiFetch<{node: HierarchyNode}>('/api/hierarchy', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+    rpc<{node: HierarchyNode}>('mhplay_create_node', {
+      p_name: payload.name,
+      p_role: payload.role,
+      p_parent_id: payload.parent_id,
+      p_username: payload.username,
+      p_password: payload.password,
+      p_commission_pct: payload.commission_pct,
+      p_max_bet_limit: payload.max_bet_limit,
     }),
 
   updateNode: (
@@ -89,18 +106,22 @@ export const api = {
       password: string;
     }>
   ) =>
-    apiFetch<{node: HierarchyNode}>(`/api/hierarchy/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
+    rpc<{node: HierarchyNode}>('mhplay_update_node', {
+      p_id: id,
+      p_name: payload.name ?? null,
+      p_commission_pct: payload.commission_pct ?? null,
+      p_max_bet_limit: payload.max_bet_limit ?? null,
+      p_active: payload.active ?? null,
+      p_password: payload.password ?? null,
     }),
 
-  getProducts: () => apiFetch<{products: LotteryProduct[]}>('/api/products'),
+  getProducts: () => rpc<{products: LotteryProduct[]}>('mhplay_get_products'),
 
   createProduct: (payload: {
     name: string;
     code: string;
     payout_multiplier: number;
-    animal_set: 'standard_38' | 'extended_77' | 'custom';
+    animal_set: AnimalSet;
     animals?: AnimalitoEntry[];
     draw_times: string[];
     close_minutes_before: number;
@@ -108,9 +129,17 @@ export const api = {
     max_bet: number;
     currency: string;
   }) =>
-    apiFetch<{product: LotteryProduct}>('/api/products', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+    rpc<{product: LotteryProduct}>('mhplay_create_product', {
+      p_name: payload.name,
+      p_code: payload.code,
+      p_payout_multiplier: payload.payout_multiplier,
+      p_animal_set: payload.animal_set,
+      p_animals: payload.animals ?? null,
+      p_draw_times: payload.draw_times,
+      p_close_minutes_before: payload.close_minutes_before,
+      p_min_bet: payload.min_bet,
+      p_max_bet: payload.max_bet,
+      p_currency: payload.currency,
     }),
 
   updateProduct: (
@@ -125,21 +154,81 @@ export const api = {
       draw_times: string[];
     }>
   ) =>
-    apiFetch<{product: LotteryProduct}>(`/api/products/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
+    rpc<{product: LotteryProduct}>('mhplay_update_product', {
+      p_id: id,
+      p_name: payload.name ?? null,
+      p_payout_multiplier: payload.payout_multiplier ?? null,
+      p_active: payload.active ?? null,
+      p_min_bet: payload.min_bet ?? null,
+      p_max_bet: payload.max_bet ?? null,
+      p_currency: payload.currency ?? null,
+      p_draw_times: payload.draw_times ?? null,
     }),
 
-  getTickets: (params?: {status?: string; from?: string; to?: string; agency_id?: number; search?: string}) => {
-    const qs = new URLSearchParams();
-    if (params?.status) qs.set('status', params.status);
-    if (params?.from) qs.set('from', params.from);
-    if (params?.to) qs.set('to', params.to);
-    if (params?.agency_id) qs.set('agency_id', String(params.agency_id));
-    if (params?.search) qs.set('search', params.search);
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<{tickets: Ticket[]}>(`/api/tickets${suffix}`);
-  },
+  getTopes: () => rpc<{topes: TopeJugada[]}>('mhplay_get_topes'),
+
+  upsertTope: (payload: {
+    nodo_id: number | null;
+    producto_id: number | null;
+    numero_animal: string | null;
+    monto_maximo: number;
+    activo?: boolean;
+    moneda?: string;
+    porcentaje?: number;
+    participa?: number;
+    limite_minimo?: number;
+    venta_fraccion?: number;
+    limite_tiempo?: number;
+    limite_final?: number;
+    limite_terminal?: number;
+  }) =>
+    rpc<{ok: boolean; id: number}>('mhplay_upsert_tope', {
+      p_nodo_id: payload.nodo_id,
+      p_producto_id: payload.producto_id,
+      p_numero_animal: payload.numero_animal,
+      p_monto_maximo: payload.monto_maximo,
+      p_activo: payload.activo ?? true,
+      p_moneda: payload.moneda ?? 'BOLIVARES',
+      p_porcentaje: payload.porcentaje ?? 0,
+      p_participa: payload.participa ?? 0,
+      p_limite_minimo: payload.limite_minimo ?? 0,
+      p_venta_fraccion: payload.venta_fraccion ?? 0,
+      p_limite_tiempo: payload.limite_tiempo ?? 0,
+      p_limite_final: payload.limite_final ?? 0,
+      p_limite_terminal: payload.limite_terminal ?? 0,
+    }),
+
+  deleteTope: (id: number) => rpc<{ok: boolean}>('mhplay_delete_tope', {p_id: id}),
+
+  checkTopes: (payload: {
+    agency_id?: number;
+    items: {
+      product_id: number;
+      draw_date: string;
+      draw_time: string;
+      animal_number: string;
+      amount: number;
+    }[];
+  }) =>
+    rpc<{valid: boolean; errors: string[]}>('mhplay_check_topes', {
+      p_agency_id: payload.agency_id ?? null,
+      p_items: payload.items,
+    }),
+
+  getCuposStatus: (params?: {date?: string; product_id?: number}) =>
+    rpc<CuposStatusResponse>('mhplay_get_cupos_status', {
+      p_date: params?.date || '',
+      p_product_id: params?.product_id || 0,
+    }),
+
+  getTickets: (params?: {status?: string; from?: string; to?: string; agency_id?: number; search?: string}) =>
+    rpc<{tickets: Ticket[]}>('mhplay_get_tickets', {
+      p_status: params?.status || 'all',
+      p_from: params?.from || '',
+      p_to: params?.to || '',
+      p_agency_id: params?.agency_id || 0,
+      p_search: params?.search || '',
+    }),
 
   createTicket: (payload: {
     agency_id?: number;
@@ -151,30 +240,25 @@ export const api = {
       amount: number;
     }[];
   }) =>
-    apiFetch<{ticket: Ticket}>('/api/tickets', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+    rpc<{ticket: Ticket}>('mhplay_create_ticket', {
+      p_agency_id: payload.agency_id ?? null,
+      p_items: payload.items,
     }),
 
   verifyTicket: (q: string) =>
-    apiFetch<{ticket: Ticket}>(`/api/tickets/verify?q=${encodeURIComponent(q)}`),
+    rpc<{ticket: Ticket}>('mhplay_verify_ticket', {p_query: q}),
 
   payTicket: (id: number) =>
-    apiFetch<{ticket: Ticket}>(`/api/tickets/${id}/pay`, {method: 'POST'}),
+    rpc<{ticket: Ticket}>('mhplay_pay_ticket', {p_ticket_id: id}),
 
   voidTicket: (id: number, reason: string) =>
-    apiFetch<{ticket: Ticket}>(`/api/tickets/${id}/void`, {
-      method: 'POST',
-      body: JSON.stringify({reason}),
-    }),
+    rpc<{ticket: Ticket}>('mhplay_void_ticket', {p_ticket_id: id, p_reason: reason}),
 
-  getDraws: (params?: {date?: string; product_id?: number}) => {
-    const qs = new URLSearchParams();
-    if (params?.date) qs.set('date', params.date);
-    if (params?.product_id) qs.set('product_id', String(params.product_id));
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<{draws: DrawResult[]}>(`/api/draws${suffix}`);
-  },
+  getDraws: (params?: {date?: string; product_id?: number}) =>
+    rpc<{draws: DrawResult[]}>('mhplay_get_draws', {
+      p_date: params?.date || '',
+      p_product_id: params?.product_id || 0,
+    }),
 
   publishDraw: (payload: {
     product_id: number;
@@ -182,21 +266,27 @@ export const api = {
     draw_time: string;
     winning_number: string;
   }) =>
-    apiFetch<{draw: DrawResult}>('/api/draws', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+    rpc<{draw: DrawResult}>('mhplay_publish_draw', {
+      p_product_id: payload.product_id,
+      p_draw_date: payload.draw_date,
+      p_draw_time: payload.draw_time,
+      p_winning_number: payload.winning_number,
     }),
 
   getReports: (from: string, to: string) =>
-    apiFetch<SalesReportResponse>(
-      `/api/reports?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
-    ),
+    rpc<SalesReportResponse>('mhplay_get_reports', {p_from: from, p_to: to}),
 
-  getPrinterSettings: () => apiFetch<{settings: PrinterSettings}>('/api/settings/printer'),
+  getPrinterSettings: () =>
+    rpc<{settings: PrinterSettings}>('mhplay_get_printer_settings'),
 
   savePrinterSettings: (payload: Omit<PrinterSettings, 'node_id'>) =>
-    apiFetch<{settings: PrinterSettings}>('/api/settings/printer', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
+    rpc<{settings: PrinterSettings}>('mhplay_save_printer_settings', {
+      p_paper_width: payload.paper_width,
+      p_header_title: payload.header_title,
+      p_header_subtitle: payload.header_subtitle,
+      p_footer_note: payload.footer_note,
+      p_auto_print: payload.auto_print,
+      p_show_qr: payload.show_qr,
+      p_copies: payload.copies,
     }),
 };

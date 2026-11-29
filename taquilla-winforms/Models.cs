@@ -160,6 +160,19 @@ namespace MHplayTaquilla
         public ReportSummary summary { get; set; }
     }
 
+    public class TopeJugada
+    {
+        public int id { get; set; }
+        public int? nodo_id { get; set; }
+        public string nodo_nombre { get; set; }
+        public string nodo_rol { get; set; }
+        public int? producto_id { get; set; }
+        public string producto_nombre { get; set; }
+        public string numero_animal { get; set; }
+        public double monto_maximo { get; set; }
+        public bool activo { get; set; }
+    }
+
     public class DraftPlay
     {
         public string Key { get; set; }
@@ -177,14 +190,19 @@ namespace MHplayTaquilla
 
     public class LocalConfig
     {
+        public const string DefaultSupabaseUrl = "https://gfyklenmryccqyfgxqxq.supabase.co";
+        public const string DefaultSupabaseKey = "sb_publishable_rVQ51cVdyeaNUjvikCSutA_R4cv1Nnu";
+
         public string ServerUrl { get; set; }
+        public string SupabaseApiKey { get; set; }
         public string PrinterName { get; set; }
         public bool UseRawEscPos { get; set; }
         public string LastUsername { get; set; }
 
         public LocalConfig()
         {
-            ServerUrl = "http://localhost:3000";
+            ServerUrl = DefaultSupabaseUrl;
+            SupabaseApiKey = DefaultSupabaseKey;
             PrinterName = "";
             UseRawEscPos = true;
             LastUsername = "";
@@ -212,6 +230,8 @@ namespace MHplayTaquilla
                     string val = line.Substring(eq + 1).Trim();
                     if (key.Equals("ServerUrl", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(val))
                         cfg.ServerUrl = val.TrimEnd('/');
+                    else if (key.Equals("SupabaseApiKey", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(val))
+                        cfg.SupabaseApiKey = val;
                     else if (key.Equals("PrinterName", StringComparison.OrdinalIgnoreCase))
                         cfg.PrinterName = val;
                     else if (key.Equals("UseRawEscPos", StringComparison.OrdinalIgnoreCase))
@@ -233,8 +253,9 @@ namespace MHplayTaquilla
             {
                 var lines = new[]
                 {
-                    "# Configuracion local de MHplay Taquilla (.NET Framework 4.8)",
-                    "ServerUrl=" + (ServerUrl ?? "").Trim().TrimEnd('/'),
+                    "# Configuracion local de MHplay Taquilla (.NET Framework 4.x - Conexion Directa Supabase)",
+                    "ServerUrl=" + (ServerUrl ?? DefaultSupabaseUrl).Trim().TrimEnd('/'),
+                    "SupabaseApiKey=" + (string.IsNullOrEmpty(SupabaseApiKey) ? DefaultSupabaseKey : SupabaseApiKey),
                     "PrinterName=" + (PrinterName ?? ""),
                     "UseRawEscPos=" + (UseRawEscPos ? "true" : "false"),
                     "LastUsername=" + (LastUsername ?? "")
@@ -270,6 +291,21 @@ namespace MHplayTaquilla
             return string.Format("{0}:{1} {2}", h12, parts[1], suffix);
         }
 
+        public static bool IsTripleSet(string animalSet)
+        {
+            return string.Equals(animalSet, "triple_1000", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsValidTriple3Digits(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length != 3) return false;
+            for (int i = 0; i < 3; i++)
+            {
+                if (value[i] < '0' || value[i] > '9') return false;
+            }
+            return true;
+        }
+
         public static string NormalizeAnimalNumber(string raw)
         {
             if (raw == null) return "";
@@ -279,6 +315,25 @@ namespace MHplayTaquilla
             if (!int.TryParse(trimmed, out parsed) || parsed < 0) return trimmed;
             if (parsed == 0) return "0";
             return parsed < 10 ? "0" + parsed.ToString() : parsed.ToString();
+        }
+
+        public static string NormalizeTripleNumber(string raw)
+        {
+            if (raw == null) return "";
+            string trimmed = raw.Trim();
+            if (trimmed.Length == 0 || trimmed.Length > 3) return trimmed;
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                if (trimmed[i] < '0' || trimmed[i] > '9') return trimmed;
+            }
+            int parsed;
+            if (!int.TryParse(trimmed, out parsed) || parsed < 0 || parsed > 999) return trimmed;
+            return parsed.ToString("000");
+        }
+
+        public static string NormalizePlayNumber(string raw, string animalSet)
+        {
+            return IsTripleSet(animalSet) ? NormalizeTripleNumber(raw) : NormalizeAnimalNumber(raw);
         }
 
         public static string StatusLabel(string status)

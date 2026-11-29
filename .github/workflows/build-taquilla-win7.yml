@@ -17,7 +17,7 @@ jobs:
         shell: cmd
         working-directory: taquilla-winforms
         run: |
-          "%SystemRoot%\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /platform:anycpu32bitpreferred /out:MHplay-Taquilla.exe /resource:logo.png,MHplayTaquilla.logo.png /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll AssemblyInfo.cs Program.cs Models.cs Theme.cs ApiClient.cs ThermalPrinter.cs LoginForm.cs MainPosForm.cs
+          "%SystemRoot%\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /platform:anycpu32bitpreferred /out:MHplay-Taquilla.exe /resource:logo.png,MHplayTaquilla.logo.png /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll AssemblyInfo.cs Program.cs Models.cs Theme.cs ApiClient.cs ThermalPrinter.cs LoginForm.cs MainPosForm.cs
           copy /Y App.config MHplay-Taquilla.exe.config
           mkdir release
           copy /Y MHplay-Taquilla.exe release\

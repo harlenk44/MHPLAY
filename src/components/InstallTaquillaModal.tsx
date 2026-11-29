@@ -149,7 +149,7 @@ export const InstallTaquillaModal: React.FC<InstallTaquillaModalProps> = ({open,
                 </p>
               </div>
               <a
-                href="/api/downloads/taquilla-win7.zip"
+                href="/downloads/MHplay-Taquilla-Win7-11.zip"
                 download="MHplay-Taquilla-Win7-11.zip"
                 className="btn-emerald inline-flex items-center gap-2 rounded-lg border border-emerald-400/30 px-4 py-2.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
               >

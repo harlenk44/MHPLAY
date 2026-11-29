@@ -12,12 +12,16 @@ namespace MHplayTaquilla
     {
         private readonly JavaScriptSerializer _json;
         private string _baseUrl;
+        private string _supabaseApiKey;
         private string _authToken;
 
-        public ApiClient(string baseUrl)
+        public ApiClient(string baseUrl, string supabaseApiKey = null)
         {
             _json = new JavaScriptSerializer();
             _json.MaxJsonLength = int.MaxValue;
+            _supabaseApiKey = string.IsNullOrWhiteSpace(supabaseApiKey)
+                ? LocalConfig.DefaultSupabaseKey
+                : supabaseApiKey.Trim();
             SetBaseUrl(baseUrl);
         }
 
@@ -26,12 +30,21 @@ namespace MHplayTaquilla
             get { return _baseUrl; }
         }
 
+        private bool IsSupabaseMode
+        {
+            get
+            {
+                return _baseUrl.IndexOf("supabase.co", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                       _baseUrl.IndexOf("supabase.in", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+        }
+
         public void SetBaseUrl(string url)
         {
             string clean = (url ?? "").Trim().TrimEnd('/');
             if (string.IsNullOrEmpty(clean))
             {
-                clean = "http://localhost:3000";
+                clean = LocalConfig.DefaultSupabaseUrl;
             }
             if (!clean.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                 !clean.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
@@ -49,6 +62,9 @@ namespace MHplayTaquilla
         private class ErrorEnvelope
         {
             public string error { get; set; }
+            public string message { get; set; }
+            public string code { get; set; }
+            public string hint { get; set; }
         }
 
         private class LoginEnvelope
@@ -82,26 +98,51 @@ namespace MHplayTaquilla
             public ServerPrinterSettings settings { get; set; }
         }
 
+        private class TopesCheckEnvelope
+        {
+            public bool valid { get; set; }
+            public List<string> errors { get; set; }
+        }
+
+        private class TopesListEnvelope
+        {
+            public List<TopeJugada> topes { get; set; }
+        }
+
         private Task<T> SendAsync<T>(string method, string path, object body)
         {
             return Task.Factory.StartNew<T>(delegate
             {
-                return SendSync<T>(method, path, body);
+                return SendSyncInternal<T>(method, path, body, true);
             });
         }
 
-        private T SendSync<T>(string method, string path, object body)
+        private Task<T> RpcAsync<T>(string rpcName, object body)
+        {
+            return SendAsync<T>("POST", "/rest/v1/rpc/" + rpcName, body ?? new Dictionary<string, object>());
+        }
+
+        private T SendSyncInternal<T>(string method, string path, object body, bool allowHttpsUpgradeRetry)
         {
             string url = _baseUrl + path;
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = method;
             req.ContentType = "application/json; charset=utf-8";
             req.Accept = "application/json";
+            req.AllowAutoRedirect = false;
             req.Timeout = 15000;
             req.ReadWriteTimeout = 15000;
-            req.UserAgent = "MHplay-Taquilla-WinForms/1.0";
+            req.UserAgent = "MHplay-Taquilla-WinForms/2.0";
 
-            if (!string.IsNullOrEmpty(_authToken))
+            if (IsSupabaseMode)
+            {
+                req.Headers["apikey"] = _supabaseApiKey;
+                if (!string.IsNullOrEmpty(_authToken))
+                {
+                    req.Headers["x-mhplay-token"] = _authToken;
+                }
+            }
+            else if (!string.IsNullOrEmpty(_authToken))
             {
                 req.Headers["Authorization"] = "Bearer " + _authToken;
             }
@@ -124,28 +165,93 @@ namespace MHplayTaquilla
             try
             {
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                using (Stream respStream = resp.GetResponseStream())
-                using (StreamReader reader = new StreamReader(respStream, Encoding.UTF8))
                 {
-                    string text = reader.ReadToEnd();
-                    return _json.Deserialize<T>(text);
+                    int code = (int)resp.StatusCode;
+                    if (code >= 300 && code < 400)
+                    {
+                        string loc = resp.Headers["Location"] ?? "";
+                        if (allowHttpsUpgradeRetry &&
+                            _baseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                            loc.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                            loc.IndexOf("__cookie_check", StringComparison.OrdinalIgnoreCase) < 0 &&
+                            loc.IndexOf("accounts.google", StringComparison.OrdinalIgnoreCase) < 0)
+                        {
+                            _baseUrl = "https://" + _baseUrl.Substring(7);
+                            return SendSyncInternal<T>(method, path, body, false);
+                        }
+
+                        if (loc.IndexOf("__cookie_check", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            loc.IndexOf("accounts.google", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            loc.IndexOf("ServiceLogin", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            throw new Exception("La URL ais-dev es vista previa privada de AI Studio. Usa tu URL de Supabase: " + LocalConfig.DefaultSupabaseUrl);
+                        }
+
+                        throw new Exception("El servidor redirigio la peticion (" + code + ") hacia: " + loc);
+                    }
+
+                    using (Stream respStream = resp.GetResponseStream())
+                    using (StreamReader reader = new StreamReader(respStream, Encoding.UTF8))
+                    {
+                        string text = (reader.ReadToEnd() ?? "").Trim();
+                        if (string.IsNullOrEmpty(text))
+                        {
+                            throw new Exception("El servidor respondio vacio (HTTP " + code + "). Verifica la URL del servidor.");
+                        }
+                        if (text.StartsWith("<", StringComparison.Ordinal))
+                        {
+                            throw new Exception("La URL respondio HTML en vez de JSON (HTTP " + code + "). Usa tu URL de Supabase.");
+                        }
+                        try
+                        {
+                            return _json.Deserialize<T>(text);
+                        }
+                        catch
+                        {
+                            throw new Exception("Respuesta JSON inesperada del servidor (HTTP " + code + ").");
+                        }
+                    }
                 }
             }
             catch (WebException ex)
             {
                 string serverMsg = null;
-                if (ex.Response != null)
+                HttpWebResponse errResp = ex.Response as HttpWebResponse;
+                if (errResp != null)
                 {
+                    int errCode = (int)errResp.StatusCode;
+                    if (errCode >= 300 && errCode < 400)
+                    {
+                        string loc = errResp.Headers["Location"] ?? "";
+                        if (allowHttpsUpgradeRetry &&
+                            _baseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                            loc.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                            loc.IndexOf("__cookie_check", StringComparison.OrdinalIgnoreCase) < 0 &&
+                            loc.IndexOf("accounts.google", StringComparison.OrdinalIgnoreCase) < 0)
+                        {
+                            _baseUrl = "https://" + _baseUrl.Substring(7);
+                            return SendSyncInternal<T>(method, path, body, false);
+                        }
+                    }
+
                     try
                     {
-                        using (Stream errStream = ex.Response.GetResponseStream())
+                        using (Stream errStream = errResp.GetResponseStream())
                         using (StreamReader reader = new StreamReader(errStream, Encoding.UTF8))
                         {
-                            string errText = reader.ReadToEnd();
-                            ErrorEnvelope env = _json.Deserialize<ErrorEnvelope>(errText);
-                            if (env != null && !string.IsNullOrEmpty(env.error))
+                            string errText = (reader.ReadToEnd() ?? "").Trim();
+                            if (errText.StartsWith("{", StringComparison.Ordinal))
                             {
-                                serverMsg = env.error;
+                                ErrorEnvelope env = _json.Deserialize<ErrorEnvelope>(errText);
+                                if (env != null)
+                                {
+                                    if (!string.IsNullOrEmpty(env.error)) serverMsg = env.error;
+                                    else if (!string.IsNullOrEmpty(env.message)) serverMsg = env.message;
+                                }
+                            }
+                            else if (errCode == 404)
+                            {
+                                serverMsg = "Endpoint no encontrado (404). Verifica que hayas ejecutado el SQL en Supabase.";
                             }
                         }
                     }
@@ -158,18 +264,30 @@ namespace MHplayTaquilla
                 {
                     throw new Exception(serverMsg);
                 }
-                throw new Exception("No se pudo conectar con el servidor MHplay (" + ex.Message + ").");
+                throw new Exception("No se pudo conectar con Supabase / servidor MHplay (" + ex.Message + ").");
             }
         }
 
         public async Task<HierarchyNode> LoginAsync(string username, string password)
         {
-            var payload = new Dictionary<string, object>();
-            payload["username"] = (username ?? "").Trim();
-            payload["password"] = password ?? "";
-            payload["portal"] = "taquilla";
+            LoginEnvelope res;
+            if (IsSupabaseMode)
+            {
+                var payload = new Dictionary<string, object>();
+                payload["p_username"] = (username ?? "").Trim();
+                payload["p_password"] = password ?? "";
+                payload["p_portal"] = null;
+                res = await RpcAsync<LoginEnvelope>("mhplay_login", payload);
+            }
+            else
+            {
+                var payload = new Dictionary<string, object>();
+                payload["username"] = (username ?? "").Trim();
+                payload["password"] = password ?? "";
+                payload["portal"] = "taquilla";
+                res = await SendAsync<LoginEnvelope>("POST", "/api/auth/login", payload);
+            }
 
-            LoginEnvelope res = await SendAsync<LoginEnvelope>("POST", "/api/auth/login", payload);
             if (res == null || string.IsNullOrEmpty(res.token) || res.user == null)
             {
                 throw new Exception("Respuesta invalida del servidor al iniciar sesion.");
@@ -182,7 +300,14 @@ namespace MHplayTaquilla
         {
             try
             {
-                await SendAsync<Dictionary<string, object>>("POST", "/api/auth/logout", null);
+                if (IsSupabaseMode)
+                {
+                    await RpcAsync<Dictionary<string, object>>("mhplay_logout", null);
+                }
+                else
+                {
+                    await SendAsync<Dictionary<string, object>>("POST", "/api/auth/logout", null);
+                }
             }
             catch
             {
@@ -196,16 +321,36 @@ namespace MHplayTaquilla
 
         public async Task<List<LotteryProduct>> GetProductsAsync()
         {
-            ProductsEnvelope res = await SendAsync<ProductsEnvelope>("GET", "/api/products", null);
+            ProductsEnvelope res = IsSupabaseMode
+                ? await RpcAsync<ProductsEnvelope>("mhplay_get_products", null)
+                : await SendAsync<ProductsEnvelope>("GET", "/api/products", null);
             return (res != null && res.products != null) ? res.products : new List<LotteryProduct>();
+        }
+
+        public async Task<List<TopeJugada>> GetTopesAsync()
+        {
+            if (!IsSupabaseMode) return new List<TopeJugada>();
+            TopesListEnvelope res = await RpcAsync<TopesListEnvelope>("mhplay_get_topes", null);
+            return (res != null && res.topes != null) ? res.topes : new List<TopeJugada>();
         }
 
         public async Task<List<DrawResult>> GetDrawsAsync(string dateIso)
         {
-            string qs = string.IsNullOrWhiteSpace(dateIso)
-                ? ""
-                : "?date=" + Uri.EscapeDataString(dateIso.Trim());
-            DrawsEnvelope res = await SendAsync<DrawsEnvelope>("GET", "/api/draws" + qs, null);
+            DrawsEnvelope res;
+            if (IsSupabaseMode)
+            {
+                var payload = new Dictionary<string, object>();
+                payload["p_date"] = string.IsNullOrWhiteSpace(dateIso) ? "" : dateIso.Trim();
+                payload["p_product_id"] = 0;
+                res = await RpcAsync<DrawsEnvelope>("mhplay_get_draws", payload);
+            }
+            else
+            {
+                string qs = string.IsNullOrWhiteSpace(dateIso)
+                    ? ""
+                    : "?date=" + Uri.EscapeDataString(dateIso.Trim());
+                res = await SendAsync<DrawsEnvelope>("GET", "/api/draws" + qs, null);
+            }
             return (res != null && res.draws != null) ? res.draws : new List<DrawResult>();
         }
 
@@ -223,11 +368,31 @@ namespace MHplayTaquilla
                 items.Add(item);
             }
 
-            var payload = new Dictionary<string, object>();
-            payload["agency_id"] = agencyId;
-            payload["items"] = items;
+            TicketEnvelope res;
+            if (IsSupabaseMode)
+            {
+                var checkPayload = new Dictionary<string, object>();
+                checkPayload["p_agency_id"] = agencyId;
+                checkPayload["p_items"] = items;
+                TopesCheckEnvelope check = await RpcAsync<TopesCheckEnvelope>("mhplay_check_topes", checkPayload);
+                if (check != null && !check.valid && check.errors != null && check.errors.Count > 0)
+                {
+                    throw new Exception(check.errors[0]);
+                }
 
-            TicketEnvelope res = await SendAsync<TicketEnvelope>("POST", "/api/tickets", payload);
+                var payload = new Dictionary<string, object>();
+                payload["p_agency_id"] = agencyId;
+                payload["p_items"] = items;
+                res = await RpcAsync<TicketEnvelope>("mhplay_create_ticket", payload);
+            }
+            else
+            {
+                var payload = new Dictionary<string, object>();
+                payload["agency_id"] = agencyId;
+                payload["items"] = items;
+                res = await SendAsync<TicketEnvelope>("POST", "/api/tickets", payload);
+            }
+
             if (res == null || res.ticket == null)
             {
                 throw new Exception("No se recibio el ticket emitido por el servidor.");
@@ -237,25 +402,49 @@ namespace MHplayTaquilla
 
         public async Task<List<Ticket>> GetTicketsAsync(string status, string fromDate, string toDate, string search)
         {
-            var parts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(status))
-                parts.Add("status=" + Uri.EscapeDataString(status));
-            if (!string.IsNullOrWhiteSpace(fromDate))
-                parts.Add("from=" + Uri.EscapeDataString(fromDate));
-            if (!string.IsNullOrWhiteSpace(toDate))
-                parts.Add("to=" + Uri.EscapeDataString(toDate));
-            if (!string.IsNullOrWhiteSpace(search))
-                parts.Add("search=" + Uri.EscapeDataString(search.Trim()));
+            TicketsEnvelope res;
+            if (IsSupabaseMode)
+            {
+                var payload = new Dictionary<string, object>();
+                payload["p_status"] = string.IsNullOrWhiteSpace(status) ? "all" : status;
+                payload["p_from"] = fromDate ?? "";
+                payload["p_to"] = toDate ?? "";
+                payload["p_agency_id"] = 0;
+                payload["p_search"] = (search ?? "").Trim();
+                res = await RpcAsync<TicketsEnvelope>("mhplay_get_tickets", payload);
+            }
+            else
+            {
+                var parts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(status))
+                    parts.Add("status=" + Uri.EscapeDataString(status));
+                if (!string.IsNullOrWhiteSpace(fromDate))
+                    parts.Add("from=" + Uri.EscapeDataString(fromDate));
+                if (!string.IsNullOrWhiteSpace(toDate))
+                    parts.Add("to=" + Uri.EscapeDataString(toDate));
+                if (!string.IsNullOrWhiteSpace(search))
+                    parts.Add("search=" + Uri.EscapeDataString(search.Trim()));
 
-            string suffix = parts.Count > 0 ? "?" + string.Join("&", parts.ToArray()) : "";
-            TicketsEnvelope res = await SendAsync<TicketsEnvelope>("GET", "/api/tickets" + suffix, null);
+                string suffix = parts.Count > 0 ? "?" + string.Join("&", parts.ToArray()) : "";
+                res = await SendAsync<TicketsEnvelope>("GET", "/api/tickets" + suffix, null);
+            }
             return (res != null && res.tickets != null) ? res.tickets : new List<Ticket>();
         }
 
         public async Task<Ticket> VerifyTicketAsync(string query)
         {
-            string path = "/api/tickets/verify?q=" + Uri.EscapeDataString((query ?? "").Trim());
-            TicketEnvelope res = await SendAsync<TicketEnvelope>("GET", path, null);
+            TicketEnvelope res;
+            if (IsSupabaseMode)
+            {
+                var payload = new Dictionary<string, object>();
+                payload["p_query"] = (query ?? "").Trim();
+                res = await RpcAsync<TicketEnvelope>("mhplay_verify_ticket", payload);
+            }
+            else
+            {
+                string path = "/api/tickets/verify?q=" + Uri.EscapeDataString((query ?? "").Trim());
+                res = await SendAsync<TicketEnvelope>("GET", path, null);
+            }
             if (res == null || res.ticket == null)
             {
                 throw new Exception("Ticket no encontrado.");
@@ -265,7 +454,17 @@ namespace MHplayTaquilla
 
         public async Task<Ticket> PayTicketAsync(int ticketId)
         {
-            TicketEnvelope res = await SendAsync<TicketEnvelope>("POST", "/api/tickets/" + ticketId + "/pay", null);
+            TicketEnvelope res;
+            if (IsSupabaseMode)
+            {
+                var payload = new Dictionary<string, object>();
+                payload["p_ticket_id"] = ticketId;
+                res = await RpcAsync<TicketEnvelope>("mhplay_pay_ticket", payload);
+            }
+            else
+            {
+                res = await SendAsync<TicketEnvelope>("POST", "/api/tickets/" + ticketId + "/pay", null);
+            }
             if (res == null || res.ticket == null)
             {
                 throw new Exception("No se pudo registrar el pago del ticket.");
@@ -275,9 +474,21 @@ namespace MHplayTaquilla
 
         public async Task<Ticket> VoidTicketAsync(int ticketId, string reason)
         {
-            var payload = new Dictionary<string, object>();
-            payload["reason"] = string.IsNullOrWhiteSpace(reason) ? "Anulado desde Taquilla Windows" : reason;
-            TicketEnvelope res = await SendAsync<TicketEnvelope>("POST", "/api/tickets/" + ticketId + "/void", payload);
+            string cleanReason = string.IsNullOrWhiteSpace(reason) ? "Anulado desde Taquilla Windows" : reason;
+            TicketEnvelope res;
+            if (IsSupabaseMode)
+            {
+                var payload = new Dictionary<string, object>();
+                payload["p_ticket_id"] = ticketId;
+                payload["p_reason"] = cleanReason;
+                res = await RpcAsync<TicketEnvelope>("mhplay_void_ticket", payload);
+            }
+            else
+            {
+                var payload = new Dictionary<string, object>();
+                payload["reason"] = cleanReason;
+                res = await SendAsync<TicketEnvelope>("POST", "/api/tickets/" + ticketId + "/void", payload);
+            }
             if (res == null || res.ticket == null)
             {
                 throw new Exception("No se pudo anular el ticket.");
@@ -287,28 +498,52 @@ namespace MHplayTaquilla
 
         public async Task<SalesReportResponse> GetReportsAsync(string fromDate, string toDate)
         {
+            if (IsSupabaseMode)
+            {
+                var payload = new Dictionary<string, object>();
+                payload["p_from"] = fromDate ?? "";
+                payload["p_to"] = toDate ?? "";
+                return await RpcAsync<SalesReportResponse>("mhplay_get_reports", payload);
+            }
             string path = "/api/reports?from=" + Uri.EscapeDataString(fromDate) + "&to=" + Uri.EscapeDataString(toDate);
             return await SendAsync<SalesReportResponse>("GET", path, null);
         }
 
         public async Task<ServerPrinterSettings> GetPrinterSettingsAsync()
         {
-            PrinterEnvelope res = await SendAsync<PrinterEnvelope>("GET", "/api/settings/printer", null);
+            PrinterEnvelope res = IsSupabaseMode
+                ? await RpcAsync<PrinterEnvelope>("mhplay_get_printer_settings", null)
+                : await SendAsync<PrinterEnvelope>("GET", "/api/settings/printer", null);
             return (res != null && res.settings != null) ? res.settings : new ServerPrinterSettings();
         }
 
         public async Task<ServerPrinterSettings> SavePrinterSettingsAsync(ServerPrinterSettings s)
         {
-            var payload = new Dictionary<string, object>();
-            payload["paper_width"] = s.paper_width;
-            payload["header_title"] = s.header_title;
-            payload["header_subtitle"] = s.header_subtitle;
-            payload["footer_note"] = s.footer_note;
-            payload["auto_print"] = s.auto_print;
-            payload["show_qr"] = s.show_qr;
-            payload["copies"] = s.copies;
-
-            PrinterEnvelope res = await SendAsync<PrinterEnvelope>("PUT", "/api/settings/printer", payload);
+            PrinterEnvelope res;
+            if (IsSupabaseMode)
+            {
+                var payload = new Dictionary<string, object>();
+                payload["p_paper_width"] = s.paper_width;
+                payload["p_header_title"] = s.header_title;
+                payload["p_header_subtitle"] = s.header_subtitle;
+                payload["p_footer_note"] = s.footer_note;
+                payload["p_auto_print"] = s.auto_print;
+                payload["p_show_qr"] = s.show_qr;
+                payload["p_copies"] = s.copies;
+                res = await RpcAsync<PrinterEnvelope>("mhplay_save_printer_settings", payload);
+            }
+            else
+            {
+                var payload = new Dictionary<string, object>();
+                payload["paper_width"] = s.paper_width;
+                payload["header_title"] = s.header_title;
+                payload["header_subtitle"] = s.header_subtitle;
+                payload["footer_note"] = s.footer_note;
+                payload["auto_print"] = s.auto_print;
+                payload["show_qr"] = s.show_qr;
+                payload["copies"] = s.copies;
+                res = await SendAsync<PrinterEnvelope>("PUT", "/api/settings/printer", payload);
+            }
             return (res != null && res.settings != null) ? res.settings : s;
         }
     }

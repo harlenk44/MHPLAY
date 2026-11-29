@@ -23,7 +23,12 @@ export const TaquillaLoginScreen: React.FC<TaquillaLoginScreenProps> = ({
     setError(null);
     setLoading(true);
     try {
-      const res = await api.login(username, password, 'taquilla');
+      let deviceId = localStorage.getItem('mhplay_device_id');
+      if (!deviceId) {
+        deviceId = 'dev-' + Math.random().toString(36).substring(2) + '-' + Date.now();
+        localStorage.setItem('mhplay_device_id', deviceId);
+      }
+      const res = await api.login(username, password, 'taquilla', deviceId);
       setAuthToken(res.token);
       onAuthenticated(res.user);
     } catch (err) {

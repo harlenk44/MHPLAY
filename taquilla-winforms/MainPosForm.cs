@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -9,15 +10,25 @@ namespace MHplayTaquilla
 {
     public class MainPosForm : Form
     {
+        private class DrawOption
+        {
+            public string Key { get; set; }
+            public LotteryProduct Product { get; set; }
+            public string DrawTime { get; set; }
+            public string Period { get; set; } // M, T, N
+            public bool Closed { get; set; }
+        }
+
         private readonly ApiClient _api;
         private readonly HierarchyNode _user;
         private readonly LocalConfig _config;
 
         private List<LotteryProduct> _products = new List<LotteryProduct>();
         private List<DrawResult> _todayDraws = new List<DrawResult>();
+        private List<TopeJugada> _topes = new List<TopeJugada>();
+        private List<DrawOption> _allDrawOptions = new List<DrawOption>();
+        private readonly HashSet<string> _selectedDrawKeys = new HashSet<string>();
         private ServerPrinterSettings _printerSettings = new ServerPrinterSettings();
-        private LotteryProduct _selectedProduct;
-        private readonly HashSet<string> _selectedDrawTimes = new HashSet<string>();
         private readonly List<DraftPlay> _plays = new List<DraftPlay>();
         private Ticket _lastSoldTicket;
 
@@ -34,21 +45,37 @@ namespace MHplayTaquilla
         private Panel _viewResultados;
         private Panel _viewImpresora;
 
-        // POS controls
-        private DateTimePicker _dtpPosDate;
-        private FlowLayoutPanel _flowProducts;
-        private FlowLayoutPanel _flowHours;
-        private FlowLayoutPanel _flowAnimals;
+        // 3-Column POS Controls
+        private TableLayoutPanel _posGrid;
+        private TableLayoutPanel _tblZeroRow;
+        private Panel _boardScrollHost;
+        private TableLayoutPanel _tblAnimals;
+
         private TextBox _txtQuickNumber;
         private TextBox _txtAmount;
-        private TextBox _txtAnimalFilter;
+        private CheckBox _chkAllDraws;
+        private CheckBox _chkPeriodM;
+        private CheckBox _chkPeriodT;
+        private CheckBox _chkPeriodN;
+        private Button _btnModeAnimalitos;
+        private Button _btnModeLoterias;
+        private Button _btnModeTripleta;
+        private ComboBox _cmbFilterLottery;
+        private DateTimePicker _dtpPosDate;
+        private Panel _drawsScrollHost;
+        private readonly Dictionary<string, CheckBox> _drawCheckboxes = new Dictionary<string, CheckBox>();
+        private bool _suppressDrawEvents;
+        private string _centerMode = "animalitos";
+
+        private ComboBox _cmbCurrency;
+        private Button _btnReprintLast;
+        private Panel _bannerTotal;
+        private Label _lblTotalBanner;
+        private Label _lblJugadasCount;
         private DataGridView _gridSlip;
-        private Label _lblSlipSummary;
         private Label _lblPotentialPrize;
-        private Label _lblTotal;
         private Label _lblPosFeedback;
         private Button _btnSellPrint;
-        private Button _btnReprintLast;
 
         // Tickets & Cuadre controls
         private DateTimePicker _dtpRepFrom;
@@ -98,8 +125,8 @@ namespace MHplayTaquilla
             Text = "MHplay Taquilla — " + _user.name + " (" + _user.code + ")";
             StartPosition = FormStartPosition.CenterScreen;
             WindowState = FormWindowState.Maximized;
-            MinimumSize = new Size(1024, 680);
-            BackColor = Theme.BgCanvas;
+            MinimumSize = new Size(1060, 700);
+            BackColor = Color.FromArgb(20, 23, 36);
             ForeColor = Theme.TextPrimary;
             Font = Theme.FontBody;
 
@@ -107,18 +134,18 @@ namespace MHplayTaquilla
             Panel topBar = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 62,
-                BackColor = Theme.BgSurface,
+                Height = 58,
+                BackColor = Color.FromArgb(27, 31, 48),
                 Padding = new Padding(14, 8, 14, 8)
             };
             Controls.Add(topBar);
 
             PictureBox picLogo = new PictureBox
             {
-                Size = new Size(44, 44),
+                Size = new Size(40, 40),
                 Location = new Point(14, 9),
                 SizeMode = PictureBoxSizeMode.Zoom,
-                BackColor = Theme.BgSurface
+                BackColor = Color.FromArgb(27, 31, 48)
             };
             Image logo = Theme.LoadLogo();
             if (logo != null) picLogo.Image = logo;
@@ -127,7 +154,7 @@ namespace MHplayTaquilla
             Label lblBrand = new Label
             {
                 Text = "MHplay",
-                Location = new Point(66, 8),
+                Location = new Point(62, 6),
                 AutoSize = true,
                 Font = Theme.FontTitle,
                 ForeColor = Theme.TextPrimary
@@ -136,19 +163,19 @@ namespace MHplayTaquilla
 
             Label lblAgency = new Label
             {
-                Text = _user.name + " · " + _user.code,
-                Location = new Point(66, 34),
+                Text = _user.name + " · Tope: " + FormatHelpers.FormatMoney(_user.max_bet_limit, "Bs."),
+                Location = new Point(62, 32),
                 AutoSize = true,
                 Font = Theme.FontSmall,
                 ForeColor = Theme.EmeraldText
             };
             topBar.Controls.Add(lblAgency);
 
-            // Navigation tabs
-            _btnTabVender = CreateNavButton("Vender (POS)", 280);
-            _btnTabTickets = CreateNavButton("Mis Tickets y Cuadre", 418);
-            _btnTabResultados = CreateNavButton("Resultados", 602);
-            _btnTabImpresora = CreateNavButton("Impresora", 726);
+            // Navigation tabs: Ventas | Reportes | Resultados | Herramientas
+            _btnTabVender = CreateNavButton("Ventas", 270);
+            _btnTabTickets = CreateNavButton("Reportes", 374);
+            _btnTabResultados = CreateNavButton("Resultados", 482);
+            _btnTabImpresora = CreateNavButton("Herramientas", 602);
 
             _btnTabVender.Click += delegate { SwitchTab("vender"); };
             _btnTabTickets.Click += async delegate { SwitchTab("tickets"); await RefreshTicketsAndReportAsync(); };
@@ -160,10 +187,10 @@ namespace MHplayTaquilla
             topBar.Controls.Add(_btnTabResultados);
             topBar.Controls.Add(_btnTabImpresora);
 
-            Button btnLogout = Theme.CreateDangerButton("Cerrar Sesion", 36);
-            btnLogout.Width = 128;
+            Button btnLogout = Theme.CreateDangerButton("Salir", 34);
+            btnLogout.Width = 96;
             btnLogout.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnLogout.Location = new Point(topBar.Width - 144, 13);
+            btnLogout.Location = new Point(topBar.Width - 112, 12);
             btnLogout.Click += async delegate
             {
                 await _api.LogoutAsync();
@@ -176,8 +203,8 @@ namespace MHplayTaquilla
             _panelContent = new Panel
             {
                 Dock = DockStyle.Fill,
-                BackColor = Theme.BgCanvas,
-                Padding = new Padding(12)
+                BackColor = Color.FromArgb(20, 23, 36),
+                Padding = new Padding(10)
             };
             Controls.Add(_panelContent);
             _panelContent.BringToFront();
@@ -195,18 +222,18 @@ namespace MHplayTaquilla
             Button btn = new Button
             {
                 Text = text,
-                Location = new Point(x, 12),
-                Height = 38,
+                Location = new Point(x, 11),
+                Height = 36,
                 AutoSize = true,
-                MinimumSize = new Size(116, 38),
+                MinimumSize = new Size(94, 36),
                 Padding = new Padding(10, 0, 10, 0),
                 FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.BgTabBar,
+                BackColor = Color.FromArgb(27, 31, 48),
                 ForeColor = Theme.TextSecondary,
                 Font = Theme.FontBodyBold,
                 Cursor = Cursors.Hand
             };
-            btn.FlatAppearance.BorderColor = Theme.BorderSubtle;
+            btn.FlatAppearance.BorderColor = Color.FromArgb(48, 56, 82);
             btn.FlatAppearance.BorderSize = 1;
             return btn;
         }
@@ -233,162 +260,165 @@ namespace MHplayTaquilla
         {
             if (active)
             {
-                btn.BackColor = Theme.Emerald;
+                btn.BackColor = Color.FromArgb(42, 48, 71);
                 btn.ForeColor = Color.White;
-                btn.FlatAppearance.BorderColor = Theme.EmeraldText;
+                btn.FlatAppearance.BorderColor = Theme.IndigoAccent;
             }
             else
             {
-                btn.BackColor = Theme.BgTabBar;
+                btn.BackColor = Color.FromArgb(27, 31, 48);
                 btn.ForeColor = Theme.TextSecondary;
-                btn.FlatAppearance.BorderColor = Theme.BorderSubtle;
+                btn.FlatAppearance.BorderColor = Color.FromArgb(48, 56, 82);
             }
         }
 
         // =====================================================================
-        // TAB 1: VENDER (POS RAPIDO)
+        // TAB 1: VENTAS (3 COLUMNAS IDENTICAS A LA ESTRUCTURA SOLICITADA)
         // =====================================================================
         private void BuildVenderView()
         {
-            _viewVender = new Panel { Dock = DockStyle.Fill, BackColor = Theme.BgCanvas };
+            _viewVender = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 23, 36) };
             _panelContent.Controls.Add(_viewVender);
 
-            SplitContainer split = new SplitContainer
+            _posGrid = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                Orientation = Orientation.Vertical,
-                BackColor = Theme.BgCanvas,
-                SplitterWidth = 8,
-                FixedPanel = FixedPanel.Panel2
+                ColumnCount = 3,
+                RowCount = 1,
+                BackColor = Color.FromArgb(20, 23, 36)
             };
-            _viewVender.Controls.Add(split);
-            Load += delegate
+            _posGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34f));
+            _posGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34f));
+            _posGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32f));
+            _posGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            _viewVender.Controls.Add(_posGrid);
+
+            BuildLeftBoardColumn();
+            BuildCenterDrawsColumn();
+            BuildRightTicketColumn();
+        }
+
+        private void BuildLeftBoardColumn()
+        {
+            // Clean neutral card for Animalitos 0, 00, 1..36 (+ extras)
+            Panel leftCard = new Panel
             {
-                try { split.SplitterDistance = Math.Max(600, split.Width - 390); } catch { }
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 6, 0),
+                BackColor = Color.FromArgb(17, 23, 36),
+                BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(6)
             };
+            _posGrid.Controls.Add(leftCard, 0, 0);
 
-            // LEFT PANEL
-            Panel leftHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.BgCanvas };
-            split.Panel1.Controls.Add(leftHost);
-
-            // Top context strip
-            Panel strip = new Panel
+            // Top 0 & 00 Row
+            _tblZeroRow = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 Height = 50,
-                BackColor = Theme.BgSurface,
-                Padding = new Padding(10, 8, 10, 8)
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = Color.FromArgb(17, 23, 36),
+                Margin = new Padding(0)
             };
-            leftHost.Controls.Add(strip);
+            _tblZeroRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            _tblZeroRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            _tblZeroRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            leftCard.Controls.Add(_tblZeroRow);
 
-            Label lblFecha = new Label
+            // Scrollable 3-column Animalitos Grid (1..36 + extras)
+            _boardScrollHost = new Panel
             {
-                Text = "Fecha:",
-                Location = new Point(10, 14),
-                AutoSize = true,
-                ForeColor = Theme.TextSecondary
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                BackColor = Color.FromArgb(17, 23, 36),
+                Padding = new Padding(0, 4, 0, 0)
             };
-            strip.Controls.Add(lblFecha);
+            leftCard.Controls.Add(_boardScrollHost);
+            _boardScrollHost.BringToFront();
 
-            _dtpPosDate = new DateTimePicker
-            {
-                Location = new Point(66, 10),
-                Width = 135,
-                Format = DateTimePickerFormat.Custom,
-                CustomFormat = "yyyy-MM-dd",
-                Font = Theme.FontMono
-            };
-            _dtpPosDate.ValueChanged += async delegate { await ReloadPosDrawsAsync(); };
-            strip.Controls.Add(_dtpPosDate);
-
-            Button btnVerify = Theme.CreateSecondaryButton("Verificar / Pagar Premio (F4)", 34);
-            btnVerify.Width = 225;
-            btnVerify.Location = new Point(216, 8);
-            btnVerify.Click += delegate { OpenVerifyPayDialog(); };
-            strip.Controls.Add(btnVerify);
-
-            _btnReprintLast = Theme.CreateSecondaryButton("Reimprimir Ultimo (F8)", 34);
-            _btnReprintLast.Width = 185;
-            _btnReprintLast.Location = new Point(450, 8);
-            _btnReprintLast.Enabled = false;
-            _btnReprintLast.Click += delegate { ReprintLastTicket(); };
-            strip.Controls.Add(_btnReprintLast);
-
-            // Products & Draw Hours box
-            Panel prodBox = new Panel
+            _tblAnimals = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 162,
-                BackColor = Theme.BgCard,
-                Padding = new Padding(10, 8, 10, 8)
-            };
-            leftHost.Controls.Add(prodBox);
-            prodBox.BringToFront();
-
-            Label lblStep1 = new Label
-            {
-                Text = "1. Loteria / Producto",
-                Location = new Point(10, 6),
                 AutoSize = true,
-                Font = Theme.FontSmall,
-                ForeColor = Theme.EmeraldText
+                ColumnCount = 3,
+                BackColor = Color.FromArgb(17, 23, 36)
             };
-            prodBox.Controls.Add(lblStep1);
+            _tblAnimals.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+            _tblAnimals.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+            _tblAnimals.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+            _boardScrollHost.Controls.Add(_tblAnimals);
+        }
 
-            _flowProducts = new FlowLayoutPanel
+        private void BuildCenterDrawsColumn()
+        {
+            Panel centerCard = new Panel
             {
-                Location = new Point(10, 26),
-                Size = new Size(prodBox.ClientSize.Width - 20, 44),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                WrapContents = false,
-                AutoScroll = true,
-                BackColor = Theme.BgCard
+                Dock = DockStyle.Fill,
+                Margin = new Padding(3, 0, 3, 0),
+                BackColor = Color.FromArgb(30, 34, 53),
+                BorderStyle = BorderStyle.FixedSingle
             };
-            prodBox.Controls.Add(_flowProducts);
+            _posGrid.Controls.Add(centerCard, 1, 0);
 
-            Label lblStep2 = new Label
-            {
-                Text = "2. Horarios de Sorteo (clic para marcar varios)",
-                Location = new Point(10, 76),
-                AutoSize = true,
-                Font = Theme.FontSmall,
-                ForeColor = Theme.EmeraldText
-            };
-            prodBox.Controls.Add(lblStep2);
-
-            Button btnAllHours = Theme.CreateSecondaryButton("Todos / Solo 1", 24);
-            btnAllHours.Width = 120;
-            btnAllHours.Location = new Point(340, 72);
-            btnAllHours.Click += delegate { ToggleAllOpenHours(); };
-            prodBox.Controls.Add(btnAllHours);
-
-            _flowHours = new FlowLayoutPanel
-            {
-                Location = new Point(10, 100),
-                Size = new Size(prodBox.ClientSize.Width - 20, 56),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                AutoScroll = true,
-                BackColor = Theme.BgCard
-            };
-            prodBox.Controls.Add(_flowHours);
-
-            // Fast keyboard entry bar
-            Panel entryBar = new Panel
+            // Top Entry Strip (No. / Monto / +) using TableLayoutPanel so nothing clips
+            Panel entryHeader = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 76,
-                BackColor = Theme.BgSurface,
-                Padding = new Padding(10, 8, 10, 8)
+                Height = 62,
+                BackColor = Color.FromArgb(28, 92, 88),
+                Padding = new Padding(8, 12, 8, 12)
             };
-            leftHost.Controls.Add(entryBar);
-            entryBar.BringToFront();
+            entryHeader.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                if (entryHeader.ClientRectangle.Width <= 0 || entryHeader.ClientRectangle.Height <= 0) return;
+                using (LinearGradientBrush br = new LinearGradientBrush(
+                    entryHeader.ClientRectangle,
+                    Color.FromArgb(35, 50, 77),
+                    Color.FromArgb(29, 142, 93),
+                    LinearGradientMode.Horizontal))
+                {
+                    pe.Graphics.FillRectangle(br, entryHeader.ClientRectangle);
+                }
+            };
+            centerCard.Controls.Add(entryHeader);
 
-            Label lblNum = new Label { Text = "Numero(s) rapido (ej. 05 12 75):", Location = new Point(10, 6), AutoSize = true, Font = Theme.FontSmall, ForeColor = Theme.TextSecondary };
-            entryBar.Controls.Add(lblNum);
+            TableLayoutPanel entryTbl = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 5,
+                RowCount = 1,
+                BackColor = Color.Transparent
+            };
+            entryTbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            entryTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            entryTbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            entryTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            entryTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48f));
+            entryTbl.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            entryHeader.Controls.Add(entryTbl);
 
-            _txtQuickNumber = Theme.CreateTextBox(true);
-            _txtQuickNumber.Location = new Point(10, 28);
-            _txtQuickNumber.Size = new Size(210, 32);
+            Label lblNo = new Label
+            {
+                Text = "No.:",
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 0, 4, 0),
+                Font = Theme.FontBodyBold,
+                ForeColor = Color.White,
+                BackColor = Color.Transparent
+            };
+            entryTbl.Controls.Add(lblNo, 0, 0);
+
+            _txtQuickNumber = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 3, 8, 3),
+                BackColor = Color.FromArgb(37, 42, 66),
+                ForeColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 13f, FontStyle.Bold)
+            };
             _txtQuickNumber.KeyDown += delegate(object s, KeyEventArgs ke)
             {
                 if (ke.KeyCode == Keys.Enter)
@@ -397,15 +427,30 @@ namespace MHplayTaquilla
                     SubmitQuickEntry();
                 }
             };
-            entryBar.Controls.Add(_txtQuickNumber);
+            entryTbl.Controls.Add(_txtQuickNumber, 1, 0);
 
-            Label lblAmt = new Label { Text = "Monto:", Location = new Point(232, 6), AutoSize = true, Font = Theme.FontSmall, ForeColor = Theme.TextSecondary };
-            entryBar.Controls.Add(lblAmt);
+            Label lblMonto = new Label
+            {
+                Text = "Monto:",
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 0, 4, 0),
+                Font = Theme.FontBodyBold,
+                ForeColor = Color.White,
+                BackColor = Color.Transparent
+            };
+            entryTbl.Controls.Add(lblMonto, 2, 0);
 
-            _txtAmount = Theme.CreateTextBox(true);
-            _txtAmount.Location = new Point(232, 28);
-            _txtAmount.Size = new Size(95, 32);
-            _txtAmount.Text = "20";
+            _txtAmount = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 3, 8, 3),
+                Text = "20",
+                BackColor = Color.FromArgb(37, 42, 66),
+                ForeColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 13f, FontStyle.Bold)
+            };
             _txtAmount.KeyDown += delegate(object s, KeyEventArgs ke)
             {
                 if (ke.KeyCode == Keys.Enter)
@@ -414,138 +459,297 @@ namespace MHplayTaquilla
                     SubmitQuickEntry();
                 }
             };
-            entryBar.Controls.Add(_txtAmount);
+            entryTbl.Controls.Add(_txtAmount, 3, 0);
 
-            Button btnAdd = Theme.CreatePrimaryButton("Agregar (Enter)", 34);
-            btnAdd.Width = 145;
-            btnAdd.Location = new Point(338, 27);
-            btnAdd.Click += delegate { SubmitQuickEntry(); };
-            entryBar.Controls.Add(btnAdd);
-
-            int[] quickAmts = new int[] { 10, 20, 50, 100, 200, 500 };
-            int qx = 494;
-            foreach (int amt in quickAmts)
+            Button btnPlus = new Button
             {
-                int captured = amt;
-                Button b = Theme.CreateSecondaryButton(captured.ToString(), 34);
-                b.Width = 48;
-                b.Location = new Point(qx, 27);
-                b.Font = Theme.FontMono;
-                b.Click += delegate { _txtAmount.Text = captured.ToString(); _txtQuickNumber.Focus(); };
-                entryBar.Controls.Add(b);
-                qx += 52;
-            }
-
-            // Animalitos Grid Board
-            Panel boardHost = new Panel
-            {
+                Text = "+",
                 Dock = DockStyle.Fill,
-                BackColor = Theme.BgCard,
-                Padding = new Padding(10)
+                Margin = new Padding(0),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Emerald,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 16f, FontStyle.Bold),
+                Cursor = Cursors.Hand
             };
-            leftHost.Controls.Add(boardHost);
-            boardHost.BringToFront();
+            btnPlus.FlatAppearance.BorderSize = 0;
+            btnPlus.Click += delegate { SubmitQuickEntry(); };
+            entryTbl.Controls.Add(btnPlus, 4, 0);
 
-            Panel boardHeader = new Panel { Dock = DockStyle.Top, Height = 36, BackColor = Theme.BgCard };
-            boardHost.Controls.Add(boardHeader);
-
-            Label lblBoardTitle = new Label
+            // Filter Strip (Todos, Animalitos/Loterias/Tripleta, M/T/N, Fecha)
+            Panel filterStrip = new Panel
             {
-                Text = "3. Tablero de Animalitos (clic para agregar al ticket)",
+                Dock = DockStyle.Top,
+                Height = 80,
+                BackColor = Color.FromArgb(37, 41, 64),
+                Padding = new Padding(8, 6, 8, 6)
+            };
+            centerCard.Controls.Add(filterStrip);
+            filterStrip.BringToFront();
+
+            Panel filterRow1 = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Color.Transparent };
+            filterStrip.Controls.Add(filterRow1);
+
+            _chkAllDraws = new CheckBox
+            {
+                Text = "Todos",
                 Location = new Point(2, 6),
                 AutoSize = true,
-                Font = Theme.FontSmall,
-                ForeColor = Theme.EmeraldText
+                ForeColor = Color.White,
+                Font = Theme.FontSmall
             };
-            boardHeader.Controls.Add(lblBoardTitle);
+            _chkAllDraws.CheckedChanged += delegate { if (!_suppressDrawEvents) ToggleAllDrawsFromCheckbox(); };
+            filterRow1.Controls.Add(_chkAllDraws);
 
-            _txtAnimalFilter = Theme.CreateTextBox(false);
-            _txtAnimalFilter.Width = 190;
-            _txtAnimalFilter.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _txtAnimalFilter.Location = new Point(boardHeader.Width - 196, 2);
-            _txtAnimalFilter.TextChanged += delegate { RenderAnimalBoard(); };
-            boardHeader.Controls.Add(_txtAnimalFilter);
+            _btnModeAnimalitos = CreateModePill("Animalitos", 76, true);
+            _btnModeLoterias = CreateModePill("Loterias", 162, false);
+            _btnModeTripleta = CreateModePill("Tripleta", 242, false);
 
-            Label lblFilterHint = new Label
+            _btnModeAnimalitos.Click += delegate { SetCenterMode("animalitos"); };
+            _btnModeLoterias.Click += delegate { SetCenterMode("loterias"); };
+            _btnModeTripleta.Click += delegate { SetCenterMode("tripleta"); };
+
+            filterRow1.Controls.Add(_btnModeAnimalitos);
+            filterRow1.Controls.Add(_btnModeLoterias);
+            filterRow1.Controls.Add(_btnModeTripleta);
+
+            Panel filterRow2 = new Panel { Dock = DockStyle.Bottom, Height = 32, BackColor = Color.Transparent };
+            filterStrip.Controls.Add(filterRow2);
+
+            _chkPeriodM = new CheckBox { Text = "M", Location = new Point(2, 6), AutoSize = true, ForeColor = Color.White, Font = Theme.FontSmall };
+            _chkPeriodT = new CheckBox { Text = "T", Location = new Point(44, 6), AutoSize = true, ForeColor = Color.White, Font = Theme.FontSmall };
+            _chkPeriodN = new CheckBox { Text = "N", Location = new Point(84, 6), AutoSize = true, ForeColor = Color.White, Font = Theme.FontSmall };
+
+            _chkPeriodM.CheckedChanged += delegate { if (!_suppressDrawEvents) TogglePeriod("M", _chkPeriodM.Checked); };
+            _chkPeriodT.CheckedChanged += delegate { if (!_suppressDrawEvents) TogglePeriod("T", _chkPeriodT.Checked); };
+            _chkPeriodN.CheckedChanged += delegate { if (!_suppressDrawEvents) TogglePeriod("N", _chkPeriodN.Checked); };
+
+            filterRow2.Controls.Add(_chkPeriodM);
+            filterRow2.Controls.Add(_chkPeriodT);
+            filterRow2.Controls.Add(_chkPeriodN);
+
+            _cmbFilterLottery = new ComboBox
             {
-                Text = "Filtrar:",
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(boardHeader.Width - 252, 6),
-                AutoSize = true,
-                Font = Theme.FontSmall,
-                ForeColor = Theme.TextMuted
+                Location = new Point(126, 4),
+                Width = 104,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Color.FromArgb(23, 26, 43),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.5f),
+                Visible = false
             };
-            boardHeader.Controls.Add(lblFilterHint);
+            _cmbFilterLottery.SelectedIndexChanged += delegate { RenderDrawChecklist(); };
+            filterRow2.Controls.Add(_cmbFilterLottery);
 
-            _flowAnimals = new FlowLayoutPanel
+            _dtpPosDate = new DateTimePicker
+            {
+                Dock = DockStyle.Right,
+                Width = 108,
+                Format = DateTimePickerFormat.Custom,
+                CustomFormat = "yyyy-MM-dd",
+                Font = new Font("Consolas", 9f)
+            };
+            _dtpPosDate.ValueChanged += async delegate { await ReloadPosDrawsAsync(); };
+            filterRow2.Controls.Add(_dtpPosDate);
+
+            // Bottom 4 Action Buttons: RESULTADOS | ANULA | PAGAR | TRAER
+            TableLayoutPanel bottomBar = new TableLayoutPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 64,
+                ColumnCount = 4,
+                RowCount = 1,
+                BackColor = Color.FromArgb(23, 26, 43),
+                Padding = new Padding(6)
+            };
+            for (int i = 0; i < 4; i++) bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            centerCard.Controls.Add(bottomBar);
+
+            AddCenterBottomBtn(bottomBar, 0, "RESULTADOS", Theme.BlueAction, async delegate
+            {
+                SwitchTab("resultados");
+                await RefreshResultsAsync();
+            });
+            AddCenterBottomBtn(bottomBar, 1, "ANULA", Color.FromArgb(44, 51, 77), delegate { OpenVoidDialog(); });
+            AddCenterBottomBtn(bottomBar, 2, "PAGAR", Color.FromArgb(44, 51, 77), delegate { OpenVerifyPayDialog(); });
+            AddCenterBottomBtn(bottomBar, 3, "TRAER", Theme.BlueAction, delegate { OpenBringTicketDialog(); });
+
+            // Scrollable Checklist of Draws (Lottery + Time)
+            _drawsScrollHost = new Panel
             {
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
-                BackColor = Theme.BgSurface,
-                Padding = new Padding(6)
+                BackColor = Color.FromArgb(30, 34, 53),
+                Padding = new Padding(10, 6, 10, 6)
             };
-            boardHost.Controls.Add(_flowAnimals);
-            _flowAnimals.BringToFront();
+            centerCard.Controls.Add(_drawsScrollHost);
+            _drawsScrollHost.BringToFront();
+        }
 
-            // RIGHT PANEL: TICKET SLIP
-            Panel slipPanel = new Panel
+        private Button CreateModePill(string text, int x, bool active)
+        {
+            Button b = new Button
+            {
+                Text = text,
+                Location = new Point(x, 6),
+                Height = 26,
+                Width = 82,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = active ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            b.FlatAppearance.BorderColor = Theme.IndigoAccent;
+            b.FlatAppearance.BorderSize = 1;
+            return b;
+        }
+
+        private void AddCenterBottomBtn(TableLayoutPanel parent, int col, string text, Color bg, EventHandler click)
+        {
+            Button b = new Button
+            {
+                Text = text,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(3),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = bg,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            b.FlatAppearance.BorderColor = Color.FromArgb(72, 82, 118);
+            b.FlatAppearance.BorderSize = 1;
+            b.Click += click;
+            parent.Controls.Add(b, col, 0);
+        }
+
+        private void BuildRightTicketColumn()
+        {
+            Panel rightCard = new Panel
             {
                 Dock = DockStyle.Fill,
-                BackColor = Theme.BgSurface,
+                Margin = new Padding(6, 0, 0, 0),
+                BackColor = Color.FromArgb(24, 28, 44),
                 BorderStyle = BorderStyle.FixedSingle,
-                Padding = new Padding(10)
+                Padding = new Padding(8)
             };
-            split.Panel2.Controls.Add(slipPanel);
+            _posGrid.Controls.Add(rightCard, 2, 0);
 
-            Panel slipHead = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Theme.BgSurface };
-            slipPanel.Controls.Add(slipHead);
+            // Top TICKET + Currency + F8 + Limpiar
+            Panel head = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Color.FromArgb(24, 28, 44) };
+            rightCard.Controls.Add(head);
 
-            Label lblSlipTitle = new Label
+            Label lblTicket = new Label
             {
-                Text = "Ticket en Curso",
-                Location = new Point(2, 2),
+                Text = "TICKET",
+                Location = new Point(2, 6),
                 AutoSize = true,
                 Font = Theme.FontHeading,
-                ForeColor = Theme.TextPrimary
+                ForeColor = Color.FromArgb(129, 140, 248)
             };
-            slipHead.Controls.Add(lblSlipTitle);
+            head.Controls.Add(lblTicket);
 
-            _lblSlipSummary = new Label
+            _cmbCurrency = new ComboBox
             {
-                Text = "0 jugadas",
-                Location = new Point(2, 24),
-                AutoSize = true,
-                Font = Theme.FontSmall,
-                ForeColor = Theme.TextMuted
+                Location = new Point(78, 5),
+                Width = 62,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Color.FromArgb(18, 21, 33),
+                ForeColor = Color.White,
+                Font = Theme.FontSmall
             };
-            slipHead.Controls.Add(_lblSlipSummary);
+            _cmbCurrency.Items.AddRange(new object[] { "Bs.", "$" });
+            _cmbCurrency.SelectedIndex = 0;
+            _cmbCurrency.SelectedIndexChanged += delegate { RefreshSlipGrid(); };
+            head.Controls.Add(_cmbCurrency);
 
-            Button btnClearSlip = Theme.CreateDangerButton("Limpiar", 30);
-            btnClearSlip.Width = 84;
-            btnClearSlip.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnClearSlip.Location = new Point(slipHead.Width - 88, 6);
+            _btnReprintLast = Theme.CreateSecondaryButton("F8", 26);
+            _btnReprintLast.Width = 44;
+            _btnReprintLast.Location = new Point(150, 3);
+            _btnReprintLast.Enabled = false;
+            _btnReprintLast.Click += delegate { ReprintLastTicket(); };
+            head.Controls.Add(_btnReprintLast);
+
+            Button btnClearSlip = Theme.CreateDangerButton("Limpiar", 26);
+            btnClearSlip.Width = 72;
+            btnClearSlip.Location = new Point(200, 3);
             btnClearSlip.Click += delegate
             {
                 _plays.Clear();
                 RefreshSlipGrid();
                 RenderAnimalBoard();
             };
-            slipHead.Controls.Add(btnClearSlip);
+            head.Controls.Add(btnClearSlip);
+            head.Resize += delegate
+            {
+                btnClearSlip.Left = Math.Max(150, head.ClientSize.Width - btnClearSlip.Width - 2);
+                _btnReprintLast.Left = btnClearSlip.Left - _btnReprintLast.Width - 6;
+            };
 
-            // Slip Footer (Totals + F2 button)
+            // Gradient TOTAL / JUGADAS Banner
+            _bannerTotal = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 52,
+                Margin = new Padding(0, 4, 0, 6),
+                BackColor = Color.FromArgb(14, 106, 211)
+            };
+            _bannerTotal.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                if (_bannerTotal.ClientRectangle.Width <= 0 || _bannerTotal.ClientRectangle.Height <= 0) return;
+                using (LinearGradientBrush br = new LinearGradientBrush(
+                    _bannerTotal.ClientRectangle,
+                    Color.FromArgb(14, 106, 211),
+                    Color.FromArgb(18, 165, 113),
+                    LinearGradientMode.Horizontal))
+                {
+                    pe.Graphics.FillRectangle(br, _bannerTotal.ClientRectangle);
+                }
+            };
+            rightCard.Controls.Add(_bannerTotal);
+            _bannerTotal.BringToFront();
+
+            _lblTotalBanner = new Label
+            {
+                Text = "TOTAL: Bs. 0,00",
+                Location = new Point(12, 13),
+                AutoSize = true,
+                BackColor = Color.Transparent,
+                ForeColor = Color.White,
+                Font = new Font("Consolas", 13.5f, FontStyle.Bold)
+            };
+            _bannerTotal.Controls.Add(_lblTotalBanner);
+
+            _lblJugadasCount = new Label
+            {
+                Text = "JUGADAS: 0",
+                Location = new Point(220, 16),
+                AutoSize = true,
+                BackColor = Color.Transparent,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
+            _bannerTotal.Controls.Add(_lblJugadasCount);
+            _bannerTotal.Resize += delegate
+            {
+                _lblJugadasCount.Left = Math.Max(180, _bannerTotal.ClientSize.Width - _lblJugadasCount.Width - 14);
+            };
+
+            // Footer with feedback, prize, Sell CTA
             Panel slipFooter = new Panel
             {
                 Dock = DockStyle.Bottom,
-                Height = 165,
-                BackColor = Theme.BgInput,
-                Padding = new Padding(10)
+                Height = 118,
+                BackColor = Color.FromArgb(18, 21, 33),
+                Padding = new Padding(6)
             };
-            slipPanel.Controls.Add(slipFooter);
+            rightCard.Controls.Add(slipFooter);
 
             _lblPosFeedback = new Label
             {
-                Location = new Point(10, 6),
-                Size = new Size(slipFooter.ClientSize.Width - 20, 34),
+                Location = new Point(6, 4),
+                Size = new Size(slipFooter.ClientSize.Width - 12, 34),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Font = Theme.FontSmall,
                 ForeColor = Theme.EmeraldText,
@@ -555,8 +759,8 @@ namespace MHplayTaquilla
 
             _lblPotentialPrize = new Label
             {
-                Location = new Point(10, 44),
-                Size = new Size(slipFooter.ClientSize.Width - 20, 22),
+                Location = new Point(6, 40),
+                Size = new Size(slipFooter.ClientSize.Width - 12, 22),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Font = Theme.FontSmall,
                 ForeColor = Theme.TextSecondary,
@@ -564,18 +768,7 @@ namespace MHplayTaquilla
             };
             slipFooter.Controls.Add(_lblPotentialPrize);
 
-            _lblTotal = new Label
-            {
-                Location = new Point(10, 68),
-                Size = new Size(slipFooter.ClientSize.Width - 20, 32),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Font = Theme.FontBigTotal,
-                ForeColor = Theme.TextPrimary,
-                Text = "TOTAL: Bs. 0,00"
-            };
-            slipFooter.Controls.Add(_lblTotal);
-
-            _btnSellPrint = Theme.CreatePrimaryButton("Vender e Imprimir (F2)", 46);
+            _btnSellPrint = Theme.CreatePrimaryButton("Vender e Imprimir (F2)", 44);
             _btnSellPrint.Dock = DockStyle.Bottom;
             _btnSellPrint.Font = Theme.FontHeading;
             _btnSellPrint.Click += async delegate { await SellTicketAsync(); };
@@ -586,10 +779,10 @@ namespace MHplayTaquilla
             Theme.StyleDataGrid(_gridSlip);
             _gridSlip.Columns.Add("colPlay", "Jugada");
             _gridSlip.Columns.Add("colDraw", "Sorteo");
-            _gridSlip.Columns.Add("colAmt", "Monto");
-            _gridSlip.Columns["colPlay"].FillWeight = 46;
-            _gridSlip.Columns["colDraw"].FillWeight = 28;
-            _gridSlip.Columns["colAmt"].FillWeight = 26;
+            _gridSlip.Columns.Add("colAmt", "Apuesta");
+            _gridSlip.Columns["colPlay"].FillWeight = 44;
+            _gridSlip.Columns["colDraw"].FillWeight = 32;
+            _gridSlip.Columns["colAmt"].FillWeight = 24;
             _gridSlip.Columns["colAmt"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
             _gridSlip.CellDoubleClick += delegate(object s, DataGridViewCellEventArgs ce)
             {
@@ -600,7 +793,7 @@ namespace MHplayTaquilla
                     RenderAnimalBoard();
                 }
             };
-            slipPanel.Controls.Add(_gridSlip);
+            rightCard.Controls.Add(_gridSlip);
             _gridSlip.BringToFront();
         }
 
@@ -612,7 +805,6 @@ namespace MHplayTaquilla
             _viewTickets = new Panel { Dock = DockStyle.Fill, BackColor = Theme.BgCanvas };
             _panelContent.Controls.Add(_viewTickets);
 
-            // Top filters
             Panel filterBar = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = Theme.BgSurface, Padding = new Padding(10) };
             _viewTickets.Controls.Add(filterBar);
 
@@ -655,7 +847,6 @@ namespace MHplayTaquilla
             btnBuscar.Click += async delegate { await RefreshTicketsAndReportAsync(); };
             filterBar.Controls.Add(btnBuscar);
 
-            // KPI Strip
             TableLayoutPanel kpiRow = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
@@ -678,7 +869,6 @@ namespace MHplayTaquilla
             _lblKpiPorPagar = AddKpiCard(kpiRow, 3, "Premios Por Pagar", Theme.RoseText);
             _lblKpiNeto = AddKpiCard(kpiRow, 4, "Balance Neto", Theme.EmeraldText);
 
-            // Action strip at bottom
             Panel bottomActions = new Panel { Dock = DockStyle.Bottom, Height = 50, BackColor = Theme.BgSurface, Padding = new Padding(10, 8, 10, 8) };
             _viewTickets.Controls.Add(bottomActions);
 
@@ -810,7 +1000,7 @@ namespace MHplayTaquilla
         }
 
         // =====================================================================
-        // TAB 4: IMPRESORA TERMICA
+        // TAB 4: HERRAMIENTAS (IMPRESORA TERMICA)
         // =====================================================================
         private void BuildImpresoraView()
         {
@@ -924,7 +1114,7 @@ namespace MHplayTaquilla
         }
 
         // =====================================================================
-        // DATA LOADING & POS LOGIC
+        // DATA LOADING & UNIFIED DRAWS LOGIC
         // =====================================================================
         private async Task LoadInitialDataAsync()
         {
@@ -932,17 +1122,19 @@ namespace MHplayTaquilla
             {
                 List<LotteryProduct> allProds = await _api.GetProductsAsync();
                 _products = allProds.FindAll(delegate(LotteryProduct p) { return p.active == 1; });
+                _topes = await _api.GetTopesAsync();
                 _printerSettings = await _api.GetPrinterSettingsAsync();
                 ApplyPrinterSettingsToForm();
 
-                if (_products.Count > 0)
+                _cmbFilterLottery.Items.Clear();
+                _cmbFilterLottery.Items.Add("0|Todas las loterias");
+                foreach (LotteryProduct p in _products)
                 {
-                    _selectedProduct = _products[0];
+                    _cmbFilterLottery.Items.Add(p.id + "|" + p.name);
                 }
+                if (_cmbFilterLottery.Items.Count > 0) _cmbFilterLottery.SelectedIndex = 0;
 
                 await ReloadPosDrawsAsync();
-                RenderProductButtons();
-                RenderHoursButtons();
                 RenderAnimalBoard();
                 RefreshSlipGrid();
             }
@@ -977,193 +1169,335 @@ namespace MHplayTaquilla
             {
                 _todayDraws = new List<DrawResult>();
             }
-            SelectFirstOpenHour();
-            RenderHoursButtons();
+            RebuildDrawOptionsList();
+            RenderDrawChecklist();
         }
 
-        private HashSet<string> GetClosedTimesForSelectedProduct()
+        private void RebuildDrawOptionsList()
         {
-            var closed = new HashSet<string>();
-            if (_selectedProduct == null) return closed;
             string dateIso = _dtpPosDate.Value.ToString("yyyy-MM-dd");
+            var closedKeys = new HashSet<string>();
             foreach (DrawResult d in _todayDraws)
             {
-                if (d.product_id == _selectedProduct.id && d.draw_date == dateIso)
+                if (d.draw_date == dateIso)
                 {
-                    closed.Add(d.draw_time);
+                    closedKeys.Add(d.product_id + "__" + d.draw_time);
                 }
             }
-            return closed;
-        }
 
-        private void SelectFirstOpenHour()
-        {
-            _selectedDrawTimes.Clear();
-            if (_selectedProduct == null) return;
-            var closed = GetClosedTimesForSelectedProduct();
-            foreach (string t in _selectedProduct.draw_times)
+            _allDrawOptions = new List<DrawOption>();
+            foreach (LotteryProduct prod in _products)
             {
-                if (!closed.Contains(t))
+                foreach (string t in prod.draw_times)
                 {
-                    _selectedDrawTimes.Add(t);
-                    break;
+                    string key = prod.id + "__" + t;
+                    int h = 12;
+                    string[] parts = t.Split(':');
+                    if (parts.Length > 0) int.TryParse(parts[0], out h);
+                    string period = h < 12 ? "M" : (h < 18 ? "T" : "N");
+
+                    _allDrawOptions.Add(new DrawOption
+                    {
+                        Key = key,
+                        Product = prod,
+                        DrawTime = t,
+                        Period = period,
+                        Closed = closedKeys.Contains(key)
+                    });
                 }
             }
-        }
 
-        private void ToggleAllOpenHours()
-        {
-            if (_selectedProduct == null) return;
-            var closed = GetClosedTimesForSelectedProduct();
-            var open = new List<string>();
-            foreach (string t in _selectedProduct.draw_times)
+            _allDrawOptions.Sort(delegate(DrawOption a, DrawOption b)
             {
-                if (!closed.Contains(t)) open.Add(t);
+                int cmp = string.CompareOrdinal(a.DrawTime, b.DrawTime);
+                return cmp != 0 ? cmp : a.Product.id.CompareTo(b.Product.id);
+            });
+
+            // Keep existing open selections or auto-select first open draw
+            var validSelected = new HashSet<string>();
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (!opt.Closed && _selectedDrawKeys.Contains(opt.Key))
+                {
+                    validSelected.Add(opt.Key);
+                }
             }
-            _selectedDrawTimes.Clear();
-            if (open.Count == 0) return;
-
-            if (open.Count > 1 && _flowHours.Tag as string != "all")
+            _selectedDrawKeys.Clear();
+            if (validSelected.Count > 0)
             {
-                foreach (string t in open) _selectedDrawTimes.Add(t);
-                _flowHours.Tag = "all";
+                foreach (string k in validSelected) _selectedDrawKeys.Add(k);
             }
             else
             {
-                _selectedDrawTimes.Add(open[0]);
-                _flowHours.Tag = "one";
+                foreach (DrawOption opt in _allDrawOptions)
+                {
+                    if (!opt.Closed)
+                    {
+                        _selectedDrawKeys.Add(opt.Key);
+                        break;
+                    }
+                }
             }
-            RenderHoursButtons();
         }
 
-        private void RenderProductButtons()
+        private void SetCenterMode(string mode)
         {
-            _flowProducts.SuspendLayout();
-            _flowProducts.Controls.Clear();
-            foreach (LotteryProduct prod in _products)
+            _centerMode = mode;
+            _btnModeAnimalitos.BackColor = (mode == "animalitos") ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64);
+            _btnModeLoterias.BackColor = (mode == "loterias") ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64);
+            _btnModeTripleta.BackColor = (mode == "tripleta") ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64);
+            _cmbFilterLottery.Visible = (mode == "loterias");
+            if (mode != "loterias" && _cmbFilterLottery.Items.Count > 0)
             {
-                LotteryProduct captured = prod;
-                bool active = (_selectedProduct != null && _selectedProduct.id == captured.id);
-                Button b = new Button
+                _cmbFilterLottery.SelectedIndex = 0;
+            }
+            RenderDrawChecklist();
+        }
+
+        private void RenderDrawChecklist()
+        {
+            _drawsScrollHost.SuspendLayout();
+            _drawsScrollHost.Controls.Clear();
+            _drawCheckboxes.Clear();
+
+            int filterProdId = 0;
+            if (_centerMode == "loterias" && _cmbFilterLottery.SelectedItem != null)
+            {
+                string raw = _cmbFilterLottery.SelectedItem.ToString();
+                int.TryParse(raw.Split('|')[0], out filterProdId);
+            }
+
+            int y = 4;
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (filterProdId > 0 && opt.Product.id != filterProdId) continue;
+
+                DrawOption captured = opt;
+                bool isChecked = !captured.Closed && _selectedDrawKeys.Contains(captured.Key);
+
+                CheckBox chk = new CheckBox
                 {
-                    Text = captured.name + " (" + captured.payout_multiplier.ToString("0") + "x)",
-                    Height = 36,
-                    AutoSize = true,
-                    Padding = new Padding(8, 0, 8, 0),
-                    Margin = new Padding(0, 0, 6, 4),
-                    FlatStyle = FlatStyle.Flat,
-                    BackColor = active ? Theme.Emerald : Theme.BgSurface,
-                    ForeColor = active ? Color.White : Theme.TextPrimary,
-                    Font = Theme.FontSmall,
-                    Cursor = Cursors.Hand
+                    Location = new Point(6, y),
+                    Width = _drawsScrollHost.ClientSize.Width - 28,
+                    Height = 26,
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    Enabled = !captured.Closed,
+                    Checked = isChecked,
+                    Text = captured.Product.name + " " + FormatHelpers.FormatDrawTime12h(captured.DrawTime) +
+                           (captured.Closed ? " (Cerrado)" : " (" + captured.Product.payout_multiplier.ToString("0") + "x)"),
+                    ForeColor = captured.Closed ? Theme.TextMuted : Color.White,
+                    Font = captured.Closed ? new Font(Theme.FontSmall, FontStyle.Strikeout) : Theme.FontBodyBold,
+                    Cursor = captured.Closed ? Cursors.Default : Cursors.Hand
                 };
-                b.FlatAppearance.BorderColor = active ? Theme.EmeraldText : Theme.BorderSubtle;
-                b.Click += delegate
+                chk.CheckedChanged += delegate
                 {
-                    _selectedProduct = captured;
-                    SelectFirstOpenHour();
-                    RenderProductButtons();
-                    RenderHoursButtons();
+                    if (_suppressDrawEvents || captured.Closed) return;
+                    if (chk.Checked) _selectedDrawKeys.Add(captured.Key);
+                    else _selectedDrawKeys.Remove(captured.Key);
                     RenderAnimalBoard();
-                    _txtQuickNumber.Focus();
                 };
-                _flowProducts.Controls.Add(b);
+                _drawsScrollHost.Controls.Add(chk);
+                _drawCheckboxes[captured.Key] = chk;
+                y += 28;
             }
-            _flowProducts.ResumeLayout();
+
+            _drawsScrollHost.ResumeLayout();
         }
 
-        private void RenderHoursButtons()
+        private void ToggleAllDrawsFromCheckbox()
         {
-            _flowHours.SuspendLayout();
-            _flowHours.Controls.Clear();
-            if (_selectedProduct == null)
+            _suppressDrawEvents = true;
+            bool checkAll = _chkAllDraws.Checked;
+            _selectedDrawKeys.Clear();
+            foreach (DrawOption opt in _allDrawOptions)
             {
-                _flowHours.ResumeLayout();
-                return;
+                if (!opt.Closed && checkAll)
+                {
+                    _selectedDrawKeys.Add(opt.Key);
+                }
+                if (_drawCheckboxes.ContainsKey(opt.Key))
+                {
+                    _drawCheckboxes[opt.Key].Checked = checkAll && !opt.Closed;
+                }
             }
-            var closed = GetClosedTimesForSelectedProduct();
-            foreach (string t in _selectedProduct.draw_times)
-            {
-                string captured = t;
-                bool isClosed = closed.Contains(captured);
-                bool isSelected = _selectedDrawTimes.Contains(captured);
+            _chkPeriodM.Checked = checkAll;
+            _chkPeriodT.Checked = checkAll;
+            _chkPeriodN.Checked = checkAll;
+            _suppressDrawEvents = false;
+            RenderAnimalBoard();
+        }
 
-                Button b = new Button
+        private void TogglePeriod(string period, bool check)
+        {
+            _suppressDrawEvents = true;
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (opt.Closed || opt.Period != period) continue;
+                if (check) _selectedDrawKeys.Add(opt.Key);
+                else _selectedDrawKeys.Remove(opt.Key);
+
+                if (_drawCheckboxes.ContainsKey(opt.Key))
                 {
-                    Text = FormatHelpers.FormatDrawTime12h(captured),
-                    Height = 30,
-                    Width = 88,
-                    Margin = new Padding(0, 0, 6, 4),
-                    FlatStyle = FlatStyle.Flat,
-                    Enabled = !isClosed,
-                    BackColor = isClosed ? Theme.BgInput : (isSelected ? Theme.EmeraldBg : Theme.BgSurface),
-                    ForeColor = isClosed ? Theme.TextMuted : (isSelected ? Theme.EmeraldText : Theme.TextPrimary),
-                    Font = isClosed ? new Font(Theme.FontSmall, FontStyle.Strikeout) : Theme.FontSmall,
-                    Cursor = isClosed ? Cursors.Default : Cursors.Hand
-                };
-                b.FlatAppearance.BorderColor = isSelected ? Theme.Emerald : Theme.BorderSubtle;
-                b.Click += delegate
-                {
-                    if (_selectedDrawTimes.Contains(captured)) _selectedDrawTimes.Remove(captured);
-                    else _selectedDrawTimes.Add(captured);
-                    RenderHoursButtons();
-                };
-                _flowHours.Controls.Add(b);
+                    _drawCheckboxes[opt.Key].Checked = check;
+                }
             }
-            _flowHours.ResumeLayout();
+            _suppressDrawEvents = false;
+            RenderAnimalBoard();
+        }
+
+        private List<AnimalitoEntry> GetActiveBoardAnimals()
+        {
+            LotteryProduct refProd = null;
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (_selectedDrawKeys.Contains(opt.Key) && opt.Product.animals != null && opt.Product.animals.Count > 38)
+                {
+                    refProd = opt.Product;
+                    break;
+                }
+            }
+            if (refProd == null)
+            {
+                foreach (DrawOption opt in _allDrawOptions)
+                {
+                    if (_selectedDrawKeys.Contains(opt.Key) && opt.Product.animals != null && opt.Product.animals.Count > 0)
+                    {
+                        refProd = opt.Product;
+                        break;
+                    }
+                }
+            }
+            if (refProd == null)
+            {
+                foreach (LotteryProduct p in _products)
+                {
+                    if (p.animals != null && p.animals.Count > 0)
+                    {
+                        refProd = p;
+                        break;
+                    }
+                }
+            }
+            if (refProd != null && refProd.animals != null && refProd.animals.Count > 0)
+            {
+                return refProd.animals;
+            }
+
+            var fallback = new List<AnimalitoEntry>();
+            fallback.Add(new AnimalitoEntry { number = "0", name = "Delfin" });
+            fallback.Add(new AnimalitoEntry { number = "00", name = "Ballena" });
+            for (int i = 1; i <= 36; i++)
+            {
+                string key = i < 10 ? "0" + i.ToString() : i.ToString();
+                string nm = FallbackAnimalNames.ContainsKey(key) ? FallbackAnimalNames[key] : "";
+                fallback.Add(new AnimalitoEntry { number = key, name = nm });
+            }
+            return fallback;
         }
 
         private void RenderAnimalBoard()
         {
-            _flowAnimals.SuspendLayout();
-            _flowAnimals.Controls.Clear();
-            if (_selectedProduct == null)
-            {
-                _flowAnimals.ResumeLayout();
-                return;
-            }
-            string q = (_txtAnimalFilter.Text ?? "").Trim().ToLowerInvariant();
-            foreach (AnimalitoEntry a in _selectedProduct.animals)
-            {
-                if (!string.IsNullOrEmpty(q) &&
-                    !a.number.ToLowerInvariant().Contains(q) &&
-                    !a.name.ToLowerInvariant().Contains(q))
-                {
-                    continue;
-                }
+            List<AnimalitoEntry> animals = GetActiveBoardAnimals();
 
-                AnimalitoEntry captured = a;
-                int countInSlip = 0;
-                foreach (DraftPlay p in _plays)
+            _tblZeroRow.SuspendLayout();
+            _tblZeroRow.Controls.Clear();
+            _tblAnimals.SuspendLayout();
+            _tblAnimals.Controls.Clear();
+            _tblAnimals.RowStyles.Clear();
+
+            var mainList = new List<AnimalitoEntry>();
+            int zeroCol = 0;
+
+            foreach (AnimalitoEntry a in animals)
+            {
+                if (a.number == "0" || a.number == "00")
                 {
-                    if (p.ProductId == _selectedProduct.id && p.AnimalNumber == captured.number)
+                    if (zeroCol < 2)
                     {
-                        countInSlip++;
+                        Button zb = CreateAnimalTileButton(a);
+                        _tblZeroRow.Controls.Add(zb, zeroCol, 0);
+                        zeroCol++;
                     }
                 }
-
-                Button btn = new Button
+                else
                 {
-                    Width = 104,
-                    Height = 52,
-                    Margin = new Padding(3),
-                    FlatStyle = FlatStyle.Flat,
-                    TextAlign = ContentAlignment.MiddleLeft,
-                    BackColor = countInSlip > 0 ? Theme.EmeraldBg : Theme.BgInput,
-                    ForeColor = Theme.TextPrimary,
-                    Font = Theme.FontSmall,
-                    Cursor = Cursors.Hand,
-                    Text = captured.number + (countInSlip > 0 ? "  x" + countInSlip : "") + "\n" + captured.name
-                };
-                btn.FlatAppearance.BorderColor = countInSlip > 0 ? Theme.Emerald : Theme.BorderSubtle;
-                btn.Click += delegate
-                {
-                    AddAnimalPlay(captured.number);
-                    _txtQuickNumber.Focus();
-                };
-                _flowAnimals.Controls.Add(btn);
+                    mainList.Add(a);
+                }
             }
-            _flowAnimals.ResumeLayout();
+
+            int rows = (int)Math.Ceiling(mainList.Count / 3.0);
+            _tblAnimals.RowCount = Math.Max(1, rows);
+            for (int r = 0; r < rows; r++)
+            {
+                _tblAnimals.RowStyles.Add(new RowStyle(SizeType.Absolute, 48f));
+            }
+
+            for (int i = 0; i < mainList.Count; i++)
+            {
+                AnimalitoEntry a = mainList[i];
+                Button b = CreateAnimalTileButton(a);
+                _tblAnimals.Controls.Add(b, i % 3, i / 3);
+            }
+
+            _tblZeroRow.ResumeLayout();
+            _tblAnimals.ResumeLayout();
+        }
+
+        private static readonly Dictionary<string, string> FallbackAnimalNames = new Dictionary<string, string>
+        {
+            { "0", "Delfin" }, { "00", "Ballena" }, { "01", "Carnero" }, { "02", "Toro" }, { "03", "Ciempies" },
+            { "04", "Alacran" }, { "05", "Leon" }, { "06", "Rana" }, { "07", "Perico" }, { "08", "Raton" },
+            { "09", "Aguila" }, { "10", "Tigre" }, { "11", "Gato" }, { "12", "Caballo" }, { "13", "Mono" },
+            { "14", "Paloma" }, { "15", "Zorro" }, { "16", "Oso" }, { "17", "Pavo" }, { "18", "Burro" },
+            { "19", "Chivo" }, { "20", "Cochino" }, { "21", "Gallo" }, { "22", "Camello" }, { "23", "Cebra" },
+            { "24", "Iguana" }, { "25", "Gallina" }, { "26", "Vaca" }, { "27", "Perro" }, { "28", "Zamuro" },
+            { "29", "Elefante" }, { "30", "Caiman" }, { "31", "Lapa" }, { "32", "Ardilla" }, { "33", "Pescado" },
+            { "34", "Venado" }, { "35", "Jirafa" }, { "36", "Culebra" }, { "37", "Hormiga" }, { "38", "Escorpion" },
+            { "39", "Conejo" }, { "40", "Avispa" }, { "41", "Canguro" }, { "42", "Tucan" }, { "43", "Mariposa" },
+            { "44", "Chiguire" }, { "45", "Garza" }, { "46", "Puma" }, { "47", "Pavo Real" }, { "48", "Puercoespin" },
+            { "49", "Pereza" }, { "50", "Canario" }, { "51", "Pelicano" }, { "52", "Pulpo" }, { "53", "Caracol" },
+            { "54", "Grillo" }, { "55", "Oso Horm." }, { "56", "Tiburon" }, { "57", "Pato" }, { "58", "Ciervo" },
+            { "59", "Pantera" }, { "60", "Camaleon" }, { "61", "Panda" }, { "62", "Cachicamo" }, { "63", "Cangrejo" },
+            { "64", "Gavilan" }, { "65", "Arana" }, { "66", "Lobo" }, { "67", "Avestruz" }, { "68", "Jaguar" },
+            { "69", "Nutria" }, { "70", "Bisonte" }, { "71", "Guacamaya" }, { "72", "Gorila" }, { "73", "Hipopotamo" },
+            { "74", "Turpial" }, { "75", "Guacharo" }
+        };
+
+        private Button CreateAnimalTileButton(AnimalitoEntry a)
+        {
+            int countInSlip = 0;
+            foreach (DraftPlay p in _plays)
+            {
+                if (p.AnimalNumber == a.number) countInSlip++;
+            }
+
+            AnimalitoEntry captured = a;
+            string displayName = !string.IsNullOrWhiteSpace(captured.name)
+                ? captured.name
+                : (FallbackAnimalNames.ContainsKey(captured.number ?? "") ? FallbackAnimalNames[captured.number] : "");
+
+            Button btn = new Button
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(1),
+                Padding = new Padding(4, 2, 4, 2),
+                FlatStyle = FlatStyle.Flat,
+                UseCompatibleTextRendering = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = countInSlip > 0 ? Theme.EmeraldBg : Color.FromArgb(24, 32, 50),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Text = captured.number + (countInSlip > 0 ? "  x" + countInSlip : "") + Environment.NewLine + displayName
+            };
+            btn.FlatAppearance.BorderColor = countInSlip > 0 ? Theme.Emerald : Color.FromArgb(46, 56, 80);
+            btn.FlatAppearance.BorderSize = 1;
+            btn.Click += delegate
+            {
+                AddAnimalPlays(new List<string> { captured.number });
+                _txtQuickNumber.Focus();
+            };
+            return btn;
         }
 
         private void SubmitQuickEntry()
@@ -1171,70 +1505,150 @@ namespace MHplayTaquilla
             string raw = (_txtQuickNumber.Text ?? "").Trim();
             if (string.IsNullOrEmpty(raw)) return;
             string[] tokens = raw.Split(new char[] { ' ', ',', ';', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (string token in tokens)
-            {
-                AddAnimalPlay(token);
-            }
+            AddAnimalPlays(new List<string>(tokens));
             _txtQuickNumber.Text = "";
             _txtQuickNumber.Focus();
         }
 
-        private void AddAnimalPlay(string rawNumber)
+        private double GetEffectiveMaxBet(LotteryProduct product, string animalNumber)
         {
-            if (_selectedProduct == null) return;
-            _lblPosFeedback.Text = "";
+            double effectiveMax = Math.Min(product.max_bet, _user.max_bet_limit > 0 ? _user.max_bet_limit : product.max_bet);
+            var bestByNode = new Dictionary<int, TopeJugada>();
+            var bestSpecByNode = new Dictionary<int, int>();
 
-            if (_selectedDrawTimes.Count == 0)
+            foreach (TopeJugada tj in _topes)
             {
-                _lblPosFeedback.ForeColor = Theme.RoseText;
-                _lblPosFeedback.Text = "Selecciona al menos un horario de sorteo abierto.";
-                return;
+                if (!tj.activo) continue;
+                if (tj.producto_id.HasValue && tj.producto_id.Value != product.id) continue;
+                if (!string.IsNullOrEmpty(tj.numero_animal) && tj.numero_animal != animalNumber) continue;
+
+                int nodeKey = tj.nodo_id.HasValue ? tj.nodo_id.Value : -1;
+                int spec = (tj.producto_id.HasValue ? 2 : 0) + (!string.IsNullOrEmpty(tj.numero_animal) ? 1 : 0);
+
+                if (!bestByNode.ContainsKey(nodeKey) || spec > bestSpecByNode[nodeKey] || (spec == bestSpecByNode[nodeKey] && tj.id > bestByNode[nodeKey].id))
+                {
+                    bestByNode[nodeKey] = tj;
+                    bestSpecByNode[nodeKey] = spec;
+                }
             }
 
-            string norm = FormatHelpers.NormalizeAnimalNumber(rawNumber);
-            AnimalitoEntry found = _selectedProduct.animals.Find(delegate(AnimalitoEntry a) { return a.number == norm; });
-            if (found == null)
+            foreach (TopeJugada best in bestByNode.Values)
+            {
+                if (best.monto_maximo < effectiveMax) effectiveMax = best.monto_maximo;
+            }
+            return effectiveMax;
+        }
+
+        private void AddAnimalPlays(List<string> rawNumbers)
+        {
+            _lblPosFeedback.Text = "";
+
+            var targetDraws = new List<DrawOption>();
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (!opt.Closed && _selectedDrawKeys.Contains(opt.Key))
+                {
+                    targetDraws.Add(opt);
+                }
+            }
+            if (targetDraws.Count == 0)
             {
                 _lblPosFeedback.ForeColor = Theme.RoseText;
-                _lblPosFeedback.Text = "Numero '" + rawNumber + "' no existe en " + _selectedProduct.name + ".";
+                _lblPosFeedback.Text = "Marca al menos un sorteo disponible en la lista.";
                 return;
             }
 
             double amt;
-            if (!double.TryParse(_txtAmount.Text.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out amt) ||
-                amt < _selectedProduct.min_bet || amt > _selectedProduct.max_bet)
+            if (!double.TryParse(_txtAmount.Text.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out amt) || amt <= 0)
             {
                 _lblPosFeedback.ForeColor = Theme.RoseText;
-                _lblPosFeedback.Text = "Monto invalido (" + _selectedProduct.min_bet + " a " + _selectedProduct.max_bet + ").";
+                _lblPosFeedback.Text = "Ingresa un monto valido mayor a 0.";
                 return;
             }
 
+            string curr = (_cmbCurrency.SelectedItem != null) ? _cmbCurrency.SelectedItem.ToString() : "Bs.";
             string dateIso = _dtpPosDate.Value.ToString("yyyy-MM-dd");
-            foreach (string time in _selectedDrawTimes)
+            string firstError = null;
+            int added = 0;
+
+            foreach (string raw in rawNumbers)
             {
-                string key = _selectedProduct.id + "-" + dateIso + "-" + time + "-" + found.number;
-                DraftPlay existing = _plays.Find(delegate(DraftPlay p) { return p.Key == key; });
-                if (existing != null)
+                string rawClean = (raw ?? "").Trim();
+                if (rawClean.Length == 0) continue;
+
+                foreach (DrawOption opt in targetDraws)
                 {
-                    existing.Amount = Math.Round(existing.Amount + amt, 2);
-                }
-                else
-                {
-                    _plays.Add(new DraftPlay
+                    LotteryProduct prod = opt.Product;
+                    string norm = FormatHelpers.NormalizePlayNumber(rawClean, prod.animal_set);
+                    string playNumber = norm;
+                    string playName = "";
+
+                    if (FormatHelpers.IsTripleSet(prod.animal_set))
                     {
-                        Key = key,
-                        ProductId = _selectedProduct.id,
-                        ProductName = _selectedProduct.name,
-                        ProductCode = _selectedProduct.code,
-                        DrawDate = dateIso,
-                        DrawTime = time,
-                        AnimalNumber = found.number,
-                        AnimalName = found.name,
-                        Amount = Math.Round(amt, 2),
-                        PayoutMultiplier = _selectedProduct.payout_multiplier,
-                        Currency = _selectedProduct.currency
-                    });
+                        if (!FormatHelpers.IsValidTriple3Digits(norm))
+                        {
+                            if (firstError == null) firstError = "#" + rawClean + " invalido para " + prod.name + " (usa 000 a 999)";
+                            continue;
+                        }
+                        playNumber = norm;
+                        playName = "Triple";
+                    }
+                    else
+                    {
+                        AnimalitoEntry found = prod.animals.Find(delegate(AnimalitoEntry a) { return a.number == norm; });
+                        if (found == null)
+                        {
+                            if (firstError == null) firstError = "#" + norm + " no existe en " + prod.name;
+                            continue;
+                        }
+                        playNumber = found.number;
+                        playName = found.name;
+                    }
+
+                    string key = prod.id + "-" + dateIso + "-" + opt.DrawTime + "-" + playNumber;
+                    DraftPlay existing = _plays.Find(delegate(DraftPlay p) { return p.Key == key; });
+                    double alreadyInSlip = existing != null ? existing.Amount : 0;
+                    double effectiveMax = GetEffectiveMaxBet(prod, playNumber);
+                    if (amt < prod.min_bet || (alreadyInSlip + amt) > effectiveMax)
+                    {
+                        if (firstError == null) firstError = prod.code + " #" + playNumber + ": tope " + prod.min_bet + " a " + effectiveMax;
+                        continue;
+                    }
+
+                    if (existing != null)
+                    {
+                        existing.Amount = Math.Round(existing.Amount + amt, 2);
+                    }
+                    else
+                    {
+                        _plays.Add(new DraftPlay
+                        {
+                            Key = key,
+                            ProductId = prod.id,
+                            ProductName = prod.name,
+                            ProductCode = prod.code,
+                            DrawDate = dateIso,
+                            DrawTime = opt.DrawTime,
+                            AnimalNumber = playNumber,
+                            AnimalName = playName,
+                            Amount = Math.Round(amt, 2),
+                            PayoutMultiplier = prod.payout_multiplier,
+                            Currency = curr
+                        });
+                    }
+                    added++;
                 }
+            }
+
+            if (firstError != null && added == 0)
+            {
+                _lblPosFeedback.ForeColor = Theme.RoseText;
+                _lblPosFeedback.Text = firstError;
+            }
+            else if (firstError != null)
+            {
+                _lblPosFeedback.ForeColor = Theme.AmberText;
+                _lblPosFeedback.Text = firstError;
             }
 
             RefreshSlipGrid();
@@ -1246,7 +1660,7 @@ namespace MHplayTaquilla
             _gridSlip.Rows.Clear();
             double total = 0;
             double maxPrize = 0;
-            string curr = (_selectedProduct != null) ? _selectedProduct.currency : "Bs.";
+            string curr = (_cmbCurrency.SelectedItem != null) ? _cmbCurrency.SelectedItem.ToString() : "Bs.";
 
             foreach (DraftPlay p in _plays)
             {
@@ -1255,13 +1669,13 @@ namespace MHplayTaquilla
                 _gridSlip.Rows.Add(
                     "#" + p.AnimalNumber + " " + p.AnimalName,
                     p.ProductCode + " " + FormatHelpers.FormatDrawTime12h(p.DrawTime),
-                    FormatHelpers.FormatMoney(p.Amount, p.Currency)
+                    p.Amount.ToString("N2", CultureInfo.GetCultureInfo("es-VE"))
                 );
             }
 
-            _lblSlipSummary.Text = _plays.Count + (_plays.Count == 1 ? " jugada" : " jugadas") + " · Doble clic para quitar";
+            _lblTotalBanner.Text = "TOTAL: " + FormatHelpers.FormatMoney(total, curr);
+            _lblJugadasCount.Text = "JUGADAS: " + _plays.Count;
             _lblPotentialPrize.Text = "Premio maximo posible: " + FormatHelpers.FormatMoney(maxPrize, curr);
-            _lblTotal.Text = "TOTAL: " + FormatHelpers.FormatMoney(total, curr);
             _btnSellPrint.Enabled = _plays.Count > 0;
         }
 
@@ -1287,6 +1701,14 @@ namespace MHplayTaquilla
                 if (_printerSettings != null && _printerSettings.auto_print == 1)
                 {
                     TryPrintWithFeedback(sold, false);
+                }
+                try
+                {
+                    _topes = await _api.GetTopesAsync();
+                }
+                catch
+                {
+                    // Ignore transient refresh failure
                 }
                 _txtQuickNumber.Focus();
             }
@@ -1351,18 +1773,33 @@ namespace MHplayTaquilla
         }
 
         // =====================================================================
-        // VERIFY & PAY WINNER DIALOG (F4)
+        // DIALOGS: PAGAR (F4), ANULA, TRAER / REPETIR
         // =====================================================================
         private void OpenVerifyPayDialog()
         {
+            OpenTicketModal("Verificar y Pagar Ticket Premiado", "pagar");
+        }
+
+        private void OpenVoidDialog()
+        {
+            OpenTicketModal("Anular Ticket Pendiente", "anula");
+        }
+
+        private void OpenBringTicketDialog()
+        {
+            OpenTicketModal("Traer / Repetir o Reimprimir Ticket", "traer");
+        }
+
+        private void OpenTicketModal(string title, string mode)
+        {
             Form dlg = new Form
             {
-                Text = "Verificar y Pagar Ticket Premiado",
+                Text = title,
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MaximizeBox = false,
                 MinimizeBox = false,
-                ClientSize = new Size(460, 310),
+                ClientSize = new Size(460, 320),
                 BackColor = Theme.BgSurface,
                 ForeColor = Theme.TextPrimary,
                 Font = Theme.FontBody
@@ -1383,7 +1820,7 @@ namespace MHplayTaquilla
             Label lblInfo = new Label
             {
                 Location = new Point(18, 86),
-                Size = new Size(424, 145),
+                Size = new Size(424, 150),
                 BackColor = Theme.BgInput,
                 BorderStyle = BorderStyle.FixedSingle,
                 Padding = new Padding(10),
@@ -1393,14 +1830,16 @@ namespace MHplayTaquilla
             };
             dlg.Controls.Add(lblInfo);
 
-            Button btnPayNow = Theme.CreatePrimaryButton("Pagar Premio Ahora", 38);
-            btnPayNow.Location = new Point(18, 250);
-            btnPayNow.Width = 220;
-            btnPayNow.Enabled = false;
-            dlg.Controls.Add(btnPayNow);
+            Button btnAction = (mode == "anula")
+                ? Theme.CreateDangerButton("Confirmar Anulacion", 38)
+                : Theme.CreatePrimaryButton(mode == "traer" ? "Cargar al Ticket" : "Pagar Premio Ahora", 38);
+            btnAction.Location = new Point(18, 254);
+            btnAction.Width = 220;
+            btnAction.Enabled = false;
+            dlg.Controls.Add(btnAction);
 
             Button btnReprint = Theme.CreateSecondaryButton("Reimprimir", 38);
-            btnReprint.Location = new Point(250, 250);
+            btnReprint.Location = new Point(250, 254);
             btnReprint.Width = 110;
             btnReprint.Enabled = false;
             dlg.Controls.Add(btnReprint);
@@ -1409,7 +1848,7 @@ namespace MHplayTaquilla
 
             btnFind.Click += async delegate
             {
-                btnPayNow.Enabled = false;
+                btnAction.Enabled = false;
                 btnReprint.Enabled = false;
                 currentFound = null;
                 try
@@ -1423,7 +1862,10 @@ namespace MHplayTaquilla
                         "JUGADO:  " + FormatHelpers.FormatMoney(currentFound.total_amount, currentFound.currency) + "\n" +
                         "PREMIO:  " + FormatHelpers.FormatMoney(currentFound.total_prize, currentFound.currency);
                     btnReprint.Enabled = true;
-                    btnPayNow.Enabled = (currentFound.status == "premiado");
+
+                    if (mode == "pagar") btnAction.Enabled = (currentFound.status == "premiado");
+                    else if (mode == "anula") btnAction.Enabled = (currentFound.status == "pendiente");
+                    else if (mode == "traer") btnAction.Enabled = (currentFound.items != null && currentFound.items.Count > 0);
                 }
                 catch (Exception ex)
                 {
@@ -1432,15 +1874,30 @@ namespace MHplayTaquilla
                 }
             };
 
-            btnPayNow.Click += async delegate
+            btnAction.Click += async delegate
             {
                 if (currentFound == null) return;
                 try
                 {
-                    currentFound = await _api.PayTicketAsync(currentFound.id);
-                    lblInfo.ForeColor = Theme.EmeraldText;
-                    lblInfo.Text = "PREMIO PAGADO EXITOSAMENTE\n\nSERIAL: " + currentFound.serial + "\nMONTO:  " + FormatHelpers.FormatMoney(currentFound.total_prize, currentFound.currency);
-                    btnPayNow.Enabled = false;
+                    if (mode == "pagar")
+                    {
+                        currentFound = await _api.PayTicketAsync(currentFound.id);
+                        lblInfo.ForeColor = Theme.EmeraldText;
+                        lblInfo.Text = "PREMIO PAGADO EXITOSAMENTE\n\nSERIAL: " + currentFound.serial + "\nMONTO:  " + FormatHelpers.FormatMoney(currentFound.total_prize, currentFound.currency);
+                        btnAction.Enabled = false;
+                    }
+                    else if (mode == "anula")
+                    {
+                        currentFound = await _api.VoidTicketAsync(currentFound.id, "Anulado desde Taquilla Windows");
+                        lblInfo.ForeColor = Theme.RoseText;
+                        lblInfo.Text = "TICKET ANULADO\n\nSERIAL: " + currentFound.serial;
+                        btnAction.Enabled = false;
+                    }
+                    else if (mode == "traer")
+                    {
+                        CloneFoundTicketToSlip(currentFound);
+                        dlg.Close();
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -1455,6 +1912,38 @@ namespace MHplayTaquilla
 
             dlg.AcceptButton = btnFind;
             dlg.ShowDialog(this);
+        }
+
+        private void CloneFoundTicketToSlip(Ticket source)
+        {
+            if (source == null || source.items == null) return;
+            _plays.Clear();
+            string dateIso = _dtpPosDate.Value.ToString("yyyy-MM-dd");
+            string curr = (_cmbCurrency.SelectedItem != null) ? _cmbCurrency.SelectedItem.ToString() : "Bs.";
+
+            foreach (TicketItem item in source.items)
+            {
+                DrawOption openOpt = _allDrawOptions.Find(delegate(DrawOption o) { return !o.Closed && o.Product.id == item.product_id; });
+                string timeToUse = (openOpt != null) ? openOpt.DrawTime : item.draw_time;
+                _plays.Add(new DraftPlay
+                {
+                    Key = item.product_id + "-" + dateIso + "-" + timeToUse + "-" + item.animal_number,
+                    ProductId = item.product_id,
+                    ProductName = item.product_name,
+                    ProductCode = item.product_code,
+                    DrawDate = dateIso,
+                    DrawTime = timeToUse,
+                    AnimalNumber = item.animal_number,
+                    AnimalName = item.animal_name,
+                    Amount = item.amount,
+                    PayoutMultiplier = item.payout_multiplier,
+                    Currency = curr
+                });
+            }
+            RefreshSlipGrid();
+            RenderAnimalBoard();
+            _lblPosFeedback.ForeColor = Theme.EmeraldText;
+            _lblPosFeedback.Text = "Cargadas " + _plays.Count + " jugadas del ticket " + source.serial + ".";
         }
 
         // =====================================================================

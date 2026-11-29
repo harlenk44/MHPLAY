@@ -1,15 +1,19 @@
 import React, {useState} from 'react';
-import {Building2, Lock, ShieldCheck, User} from 'lucide-react';
+import {Building2, Database, Lock, RefreshCw, ShieldCheck, User} from 'lucide-react';
 import {api, setAuthToken} from '../lib/api';
 import type {HierarchyNode} from '../shared/animalitos';
 
 interface BancaLoginScreenProps {
   needsSetup: boolean;
+  schemaMissing?: boolean;
+  onRetryStatus?: () => void;
   onAuthenticated: (user: HierarchyNode) => void;
 }
 
 export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
   needsSetup,
+  schemaMissing = false,
+  onRetryStatus,
   onAuthenticated,
 }) => {
   const [superbancaName, setSuperbancaName] = useState('Superbanca Principal');
@@ -93,7 +97,43 @@ export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
 
           <section className="flex flex-col justify-center lg:col-span-6">
             <div className="glass-surface rounded-xl border border-white/15 p-7 shadow-2xl">
-              {needsSetup ? (
+              {schemaMissing ? (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2.5 text-amber-300">
+                    <Database className="h-5 w-5 shrink-0" />
+                    <h2 className="font-display text-lg font-bold text-white">
+                      Falta inicializar tu base de datos Supabase
+                    </h2>
+                  </div>
+                  <p className="text-xs leading-relaxed text-slate-300">
+                    El cliente ya está conectado a <code className="font-mono text-emerald-300">gfyklenmryccqyfgxqxq.supabase.co</code>, pero aún no se ha ejecutado el script SQL de migración en tu proyecto.
+                  </p>
+                  <div className="rounded-lg border border-white/10 bg-[#0b131b] p-3.5 text-xs leading-relaxed text-slate-200">
+                    1. Abre el <strong>SQL Editor</strong> de Supabase.<br />
+                    2. Pega y ejecuta el archivo <code className="font-mono text-emerald-300">supabase/migrations/001_mhplay_schema.sql</code>.<br />
+                    3. Pulsa <strong>Reintentar conexión</strong> para crear tu Superbanca inicial.
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    <a
+                      href="/supabase/001_mhplay_schema.sql"
+                      download="001_mhplay_schema.sql"
+                      className="rounded-lg border border-white/15 bg-white/[0.06] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12]"
+                    >
+                      Descargar Script SQL
+                    </a>
+                    {onRetryStatus && (
+                      <button
+                        type="button"
+                        onClick={onRetryStatus}
+                        className="btn-emerald inline-flex items-center gap-2 rounded-lg border border-emerald-400/30 px-4 py-2.5 text-xs font-semibold text-white"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Reintentar conexión
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : needsSetup ? (
                 <>
                   <div className="flex items-center gap-2.5 text-white">
                     <ShieldCheck className="h-5 w-5 text-emerald-400" />

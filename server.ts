@@ -1678,8 +1678,8 @@ function buildZipArchive(entries: {name: string; data: Buffer}[]): Buffer {
     localHeader.writeUInt16LE(20, 4); // Version needed
     localHeader.writeUInt16LE(0, 6); // Flags
     localHeader.writeUInt16LE(0, 8); // Compression: 0 (store)
-    localHeader.writeUInt16LE(0, 10); // Mod time
-    localHeader.writeUInt16LE(0, 12); // Mod date
+    localHeader.writeUInt16LE(0x6000, 10); // Mod time (12:00:00)
+    localHeader.writeUInt16LE(0x597c, 12); // Mod date (2024-11-28)
     localHeader.writeUInt32LE(crc, 14);
     localHeader.writeUInt32LE(data.length, 18);
     localHeader.writeUInt32LE(data.length, 22);
@@ -1694,8 +1694,8 @@ function buildZipArchive(entries: {name: string; data: Buffer}[]): Buffer {
     centralHeader.writeUInt16LE(20, 6); // Version needed
     centralHeader.writeUInt16LE(0, 8); // Flags
     centralHeader.writeUInt16LE(0, 10); // Compression: store
-    centralHeader.writeUInt16LE(0, 12);
-    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt16LE(0x6000, 12);
+    centralHeader.writeUInt16LE(0x597c, 14);
     centralHeader.writeUInt32LE(crc, 16);
     centralHeader.writeUInt32LE(data.length, 20);
     centralHeader.writeUInt32LE(data.length, 24);
@@ -1725,16 +1725,12 @@ function buildZipArchive(entries: {name: string; data: Buffer}[]): Buffer {
   return Buffer.concat([...localParts, centralDir, eocd]);
 }
 
-app.get('/api/downloads/taquilla-win7.zip', (req, res) => {
+app.get('/api/downloads/taquilla-win7.zip', (_req, res) => {
   const winformsDir = path.resolve(__dirname, 'taquilla-winforms');
   if (!fs.existsSync(winformsDir)) {
     res.status(404).json({error: 'Paquete .NET Framework no encontrado en el servidor.'});
     return;
   }
-
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`).split(',')[0].trim();
-  const serverOrigin = `${proto}://${host}`;
 
   const allowedFiles = [
     'MHplayTaquilla.csproj',
@@ -1756,16 +1752,22 @@ app.get('/api/downloads/taquilla-win7.zip', (req, res) => {
   for (const filename of allowedFiles) {
     const fullPath = path.join(winformsDir, filename);
     if (fs.existsSync(fullPath)) {
+      let data = fs.readFileSync(fullPath);
+      if (/\.(bat|cs|csproj|config|txt|ini)$/i.test(filename)) {
+        const crlf = data.toString('utf8').replace(/\r?\n/g, '\r\n');
+        data = Buffer.from(crlf, 'utf8');
+      }
       entries.push({
         name: `MHplay-Taquilla-Win7/${filename}`,
-        data: fs.readFileSync(fullPath),
+        data,
       });
     }
   }
 
   const iniContent = [
-    '# Configuracion local de MHplay Taquilla (.NET Framework 4.8)',
-    `ServerUrl=${serverOrigin}`,
+    '# Configuracion local de MHplay Taquilla (.NET Framework 4.x - Supabase Directo)',
+    'ServerUrl=https://gfyklenmryccqyfgxqxq.supabase.co',
+    'SupabaseApiKey=sb_publishable_rVQ51cVdyeaNUjvikCSutA_R4cv1Nnu',
     'PrinterName=',
     'UseRawEscPos=true',
     'LastUsername=',

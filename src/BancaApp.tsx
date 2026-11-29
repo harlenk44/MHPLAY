@@ -2,7 +2,7 @@ import {useCallback, useEffect, useState} from 'react';
 import {BancaLoginScreen} from './components/BancaLoginScreen';
 import {BancaWorkspace} from './components/BancaWorkspace';
 import {ThermalReceipt} from './components/ThermalReceipt';
-import {api, setAuthToken} from './lib/api';
+import {api, SchemaNotMigratedError, setAuthToken} from './lib/api';
 import type {
   HierarchyNode,
   LotteryProduct,
@@ -24,6 +24,7 @@ const DEFAULT_PRINTER: PrinterSettings = {
 export default function BancaApp() {
   const [booting, setBooting] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [schemaMissing, setSchemaMissing] = useState(false);
   const [currentUser, setCurrentUser] = useState<HierarchyNode | null>(null);
 
   const [nodes, setNodes] = useState<HierarchyNode[]>([]);
@@ -32,13 +33,25 @@ export default function BancaApp() {
   const [ticketToPrint, setTicketToPrint] = useState<Ticket | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
 
-  useEffect(() => {
+  const checkAuthStatus = useCallback(() => {
+    setBooting(true);
     api
       .getAuthStatus()
-      .then((res) => setNeedsSetup(res.needsSetup))
-      .catch(() => {})
+      .then((res) => {
+        setNeedsSetup(res.needsSetup);
+        setSchemaMissing(false);
+      })
+      .catch((err) => {
+        if (err instanceof SchemaNotMigratedError) {
+          setSchemaMissing(true);
+        }
+      })
       .finally(() => setBooting(false));
   }, []);
+
+  useEffect(() => {
+    checkAuthStatus();
+  }, [checkAuthStatus]);
 
   const loadWorkspaceData = useCallback(async () => {
     const [hRes, pRes, prRes] = await Promise.all([
@@ -58,6 +71,7 @@ export default function BancaApp() {
 
   const handleAuthenticated = (user: HierarchyNode) => {
     setNeedsSetup(false);
+    setSchemaMissing(false);
     setCurrentUser(user);
   };
 
@@ -87,7 +101,7 @@ export default function BancaApp() {
   if (booting) {
     return (
       <div className="flex min-h-screen items-center justify-center text-sm text-slate-300">
-        Cargando Panel de Banca...
+        Conectando con Supabase MHplay...
       </div>
     );
   }
@@ -95,7 +109,12 @@ export default function BancaApp() {
   return (
     <>
       {!currentUser ? (
-        <BancaLoginScreen needsSetup={needsSetup} onAuthenticated={handleAuthenticated} />
+        <BancaLoginScreen
+          needsSetup={needsSetup}
+          schemaMissing={schemaMissing}
+          onRetryStatus={checkAuthStatus}
+          onAuthenticated={handleAuthenticated}
+        />
       ) : (
         <BancaWorkspace
           currentUser={currentUser}

@@ -29,7 +29,7 @@ namespace MHplayTaquilla
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = true;
-            ClientSize = new Size(460, 540);
+            ClientSize = new Size(460, 566);
             BackColor = Theme.BgCanvas;
             ForeColor = Theme.TextPrimary;
             Font = Theme.FontBody;
@@ -53,7 +53,7 @@ namespace MHplayTaquilla
             Panel card = new Panel
             {
                 Location = new Point(28, 162),
-                Size = new Size(404, 348),
+                Size = new Size(404, 376),
                 BackColor = Theme.BgSurface,
                 BorderStyle = BorderStyle.FixedSingle
             };
@@ -134,7 +134,7 @@ namespace MHplayTaquilla
             _lblError = new Label
             {
                 Location = new Point(22, 264),
-                Size = new Size(358, 28),
+                Size = new Size(358, 54),
                 Font = Theme.FontSmall,
                 ForeColor = Theme.RoseText,
                 Text = ""
@@ -143,7 +143,7 @@ namespace MHplayTaquilla
 
             // Submit Button
             _btnLogin = Theme.CreatePrimaryButton("Abrir Taquilla", 40);
-            _btnLogin.Location = new Point(22, 294);
+            _btnLogin.Location = new Point(22, 322);
             _btnLogin.Size = new Size(358, 40);
             _btnLogin.Click += OnLoginClick;
             card.Controls.Add(_btnLogin);
@@ -175,7 +175,7 @@ namespace MHplayTaquilla
 
             try
             {
-                var client = new ApiClient(serverUrl);
+                var client = new ApiClient(serverUrl, _config.SupabaseApiKey);
                 HierarchyNode node = await client.LoginAsync(user, pass);
 
                 _config.ServerUrl = client.BaseUrl;
