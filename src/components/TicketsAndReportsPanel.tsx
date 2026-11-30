@@ -419,12 +419,21 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
     }
   };
 
+  const csvCell = (val: string | number | null | undefined) => {
+    const s = String(val ?? '');
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+
   const exportCsvGeneral = () => {
     if (!filteredReport || !permissions.rep_exportar_csv) return;
     const headers = [
       'Codigo',
       'Nombre',
       'Nivel',
+      'Razon_Social',
+      'RIF',
+      'Direccion_Fiscal',
+      'Telefono_Contacto',
       'Comision_%',
       'Tickets_Vendidos',
       'Pendientes',
@@ -438,9 +447,13 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
       ...(permissions.rep_ver_utilidad ? ['Balance_Neto'] : []),
     ];
     const rows = filteredReport.by_node.map((r) => [
-      r.code,
-      `"${r.name.replace(/"/g, '""')}"`,
-      ROLE_LABELS[r.role],
+      csvCell(r.code),
+      csvCell(r.name),
+      csvCell(ROLE_LABELS[r.role]),
+      csvCell(r.razon_social || ''),
+      csvCell(r.rif || ''),
+      csvCell(r.direccion_fiscal || ''),
+      csvCell(r.telefono_contacto || ''),
       r.commission_pct,
       r.tickets_sold,
       r.tickets_pending,
@@ -463,6 +476,19 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const handlePrintPdfReport = () => {
+    document.body.setAttribute('data-print-mode', 'report');
+    const cleanup = () => {
+      document.body.removeAttribute('data-print-mode');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(() => {
+      window.print();
+      setTimeout(cleanup, 1200);
+    }, 60);
   };
 
   const exportCsvProducts = () => {
@@ -742,15 +768,27 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
               </button>
             </div>
 
-            {activeSection === 'ventas_general' && report && permissions.rep_exportar_csv && (
-              <button
-                type="button"
-                onClick={exportCsvGeneral}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Exportar CSV
-              </button>
+            {activeSection === 'ventas_general' && report && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handlePrintPdfReport}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Exportar PDF / Imprimir
+                </button>
+                {permissions.rep_exportar_csv && (
+                  <button
+                    type="button"
+                    onClick={exportCsvGeneral}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Exportar CSV
+                  </button>
+                )}
+              </div>
             )}
 
             {activeSection === 'ventas_productos' && (
@@ -860,6 +898,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                       <thead className="border-b border-white/10 bg-white/[0.04] font-semibold text-slate-300">
                         <tr>
                           <th className="px-4 py-3.5">Cuenta / Nivel</th>
+                          <th className="px-4 py-3.5">Datos Fiscales</th>
                           <th className="px-4 py-3.5 text-right">Vendidos</th>
                           <th className="px-4 py-3.5 text-right">Pend.</th>
                           <th className="px-4 py-3.5 text-right">Prem.</th>
@@ -879,7 +918,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                           <tr>
                             <td
                               colSpan={
-                                7 +
+                                8 +
                                 (permissions.rep_ver_comisiones ? 1 : 0) +
                                 (permissions.rep_ver_utilidad ? 1 : 0)
                               }
@@ -896,6 +935,24 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                                 <div className="text-[11px] text-slate-400">
                                   {row.code} · {ROLE_LABELS[row.role]} ({row.commission_pct}%)
                                 </div>
+                              </td>
+                              <td className="px-4 py-3.5 font-sans text-xs">
+                                {row.razon_social || row.rif || row.telefono_contacto ? (
+                                  <div className="space-y-0.5 max-w-[190px]">
+                                    {row.razon_social && (
+                                      <div className="truncate font-medium text-slate-200" title={row.razon_social}>
+                                        {row.razon_social}
+                                      </div>
+                                    )}
+                                    <div className="font-mono text-[11px] text-slate-400">
+                                      {[row.rif ? `RIF: ${row.rif}` : null, row.telefono_contacto]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-500">—</span>
+                                )}
                               </td>
                               <td className="px-4 py-3.5 text-right text-slate-200">
                                 {row.tickets_sold}
@@ -937,6 +994,91 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Área oculta en pantalla para Exportar PDF / Imprimir Reporte General con Datos Fiscales */}
+              <div id="report-print-area" className="hidden">
+                <div className="mb-4 border-b-2 border-slate-800 pb-3">
+                  <h1 className="text-lg font-bold text-slate-900">
+                    MHplay · Reporte General de Ventas y Estructura Fiscal
+                  </h1>
+                  <p className="text-xs text-slate-600">
+                    Período: {fromDate} al {toDate} · Alcance: {activeHierarchyLabel}
+                  </p>
+                </div>
+
+                <div className="mb-4 grid grid-cols-4 gap-2 border border-slate-300 p-2 text-xs">
+                  <div>
+                    <div className="text-slate-500">Ventas Brutas</div>
+                    <div className="font-mono font-bold">{formatMoney(filteredReport.summary.gross_sales)}</div>
+                  </div>
+                  {permissions.rep_ver_comisiones && (
+                    <div>
+                      <div className="text-slate-500">Comisiones</div>
+                      <div className="font-mono font-bold">{formatMoney(filteredReport.summary.total_commission)}</div>
+                    </div>
+                  )}
+                  <div>
+                    <div className="text-slate-500">Premios Generados</div>
+                    <div className="font-mono font-bold">{formatMoney(filteredReport.summary.prizes_generated)}</div>
+                  </div>
+                  {permissions.rep_ver_utilidad && (
+                    <div>
+                      <div className="text-slate-500">Utilidad Neta</div>
+                      <div className="font-mono font-bold">{formatMoney(filteredReport.summary.net_profit)}</div>
+                    </div>
+                  )}
+                </div>
+
+                <table className="w-full border-collapse text-left text-[10px]">
+                  <thead>
+                    <tr className="border-b border-slate-400 bg-slate-100">
+                      <th className="p-1.5">Código / Nombre</th>
+                      <th className="p-1.5">Nivel</th>
+                      <th className="p-1.5">Razón Social / RIF / Dirección Fiscal</th>
+                      <th className="p-1.5 text-right">Tickets</th>
+                      <th className="p-1.5 text-right">Venta Bruta</th>
+                      {permissions.rep_ver_comisiones && <th className="p-1.5 text-right">Comisión</th>}
+                      <th className="p-1.5 text-right">Premios</th>
+                      {permissions.rep_ver_utilidad && <th className="p-1.5 text-right">Balance Neto</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredReport.by_node.map((row) => (
+                      <tr key={row.node_id} className="border-b border-slate-200">
+                        <td className="p-1.5">
+                          <div className="font-semibold">{row.name}</div>
+                          <div className="font-mono text-[9px] text-slate-600">{row.code}</div>
+                        </td>
+                        <td className="p-1.5">{ROLE_LABELS[row.role]}</td>
+                        <td className="p-1.5">
+                          {row.razon_social || row.rif || row.direccion_fiscal || row.telefono_contacto ? (
+                            <div>
+                              {row.razon_social && <div className="font-semibold">{row.razon_social}</div>}
+                              <div className="font-mono text-[9px]">
+                                {[row.rif ? `RIF: ${row.rif}` : null, row.telefono_contacto]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
+                              {row.direccion_fiscal && <div className="text-[9px]">{row.direccion_fiscal}</div>}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="p-1.5 text-right font-mono">{row.tickets_sold}</td>
+                        <td className="p-1.5 text-right font-mono">{formatMoney(row.gross_sales)}</td>
+                        {permissions.rep_ver_comisiones && (
+                          <td className="p-1.5 text-right font-mono">{formatMoney(row.commission_amount)}</td>
+                        )}
+                        <td className="p-1.5 text-right font-mono">{formatMoney(row.prizes_generated)}</td>
+                        {permissions.rep_ver_utilidad && (
+                          <td className="p-1.5 text-right font-mono font-bold">{formatMoney(row.net_balance)}</td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

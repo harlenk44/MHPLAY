@@ -26,6 +26,10 @@ export interface HierarchyNode {
   active: number;
   device_id?: string | null;
   locked_at?: string | null;
+  razon_social?: string | null;
+  rif?: string | null;
+  direccion_fiscal?: string | null;
+  telefono_contacto?: string | null;
   created_at: string;
 }
 
@@ -74,6 +78,10 @@ export interface Ticket {
   agency_id: number;
   agency_name: string;
   agency_code: string;
+  agency_razon_social?: string | null;
+  agency_rif?: string | null;
+  agency_direccion_fiscal?: string | null;
+  agency_telefono_contacto?: string | null;
   listero_id: number | null;
   banca_id: number | null;
   sold_by_user_id: number;
@@ -139,6 +147,26 @@ export interface TopeJugada {
   created_at: string;
 }
 
+export interface CorporateConfigRowPayload {
+  producto_id: number;
+  moneda: string;
+  porcentaje: number;
+  participa: number;
+  limite_minimo: number;
+  venta_fraccion: number;
+  monto_maximo: number;
+  limite_tiempo: number;
+  limite_final: number;
+  limite_terminal: number;
+}
+
+export interface CorporateBulkResponse {
+  ok: boolean;
+  target_node_id: number | null;
+  updated_count: number;
+  clamped_count: number;
+}
+
 export interface CupoRuleStatus {
   tope_id: number;
   nodo_id: number | null;
@@ -182,6 +210,10 @@ export interface HierarchyReportRow {
   name: string;
   role: Role;
   commission_pct: number;
+  razon_social?: string | null;
+  rif?: string | null;
+  direccion_fiscal?: string | null;
+  telefono_contacto?: string | null;
   tickets_sold: number;
   tickets_pending: number;
   tickets_won: number;
@@ -371,6 +403,10 @@ export interface MasterSuperbanca {
   credit_limit: number;
   currency: string;
   active: boolean;
+  razon_social?: string | null;
+  rif?: string | null;
+  direccion_fiscal?: string | null;
+  telefono_contacto?: string | null;
   bancas_count: number;
   listeros_count: number;
   agencias_count: number;
@@ -412,6 +448,10 @@ export interface MaestraSalesReportResponse {
     code: string;
     name: string;
     currency: string;
+    razon_social?: string | null;
+    rif?: string | null;
+    direccion_fiscal?: string | null;
+    telefono_contacto?: string | null;
     bancas_count: number;
     tickets_sold: number;
     gross_sales: number;
@@ -426,6 +466,10 @@ export interface MaestraSalesReportResponse {
     name: string;
     superbanca_id: number;
     superbanca_name: string;
+    razon_social?: string | null;
+    rif?: string | null;
+    direccion_fiscal?: string | null;
+    telefono_contacto?: string | null;
     tickets_sold: number;
     gross_sales: number;
     commission_amount: number;

@@ -2,6 +2,11 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {Building2, Edit3, Plus, RefreshCw, X} from 'lucide-react';
 import {api} from '../lib/api';
 import {formatMoney, type MasterSuperbanca} from '../shared/animalitos';
+import {
+  EMPTY_FISCAL_FORM,
+  FiscalDataAccordion,
+  type FiscalFormValues,
+} from './FiscalDataAccordion';
 
 interface MasterSuperbancasModuleProps {
   onRefreshWorkspace: () => Promise<void>;
@@ -21,6 +26,7 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
   const [creditLimit, setCreditLimit] = useState('50000');
   const [currency, setCurrency] = useState('Bs.');
   const [active, setActive] = useState(true);
+  const [createFiscal, setCreateFiscal] = useState<FiscalFormValues>(EMPTY_FISCAL_FORM);
   const [creating, setCreating] = useState(false);
 
   // Edit modal/inline panel
@@ -29,6 +35,7 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
   const [editCreditLimit, setEditCreditLimit] = useState('');
   const [editCurrency, setEditCurrency] = useState('Bs.');
   const [editPassword, setEditPassword] = useState('');
+  const [editFiscal, setEditFiscal] = useState<FiscalFormValues>(EMPTY_FISCAL_FORM);
   const [editSaving, setEditSaving] = useState(false);
 
   const [msg, setMsg] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
@@ -71,6 +78,10 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
         credit_limit: parsedLimit,
         currency,
         active,
+        razon_social: createFiscal.razon_social.trim() || null,
+        rif: createFiscal.rif.trim() || null,
+        direccion_fiscal: createFiscal.direccion_fiscal.trim() || null,
+        telefono_contacto: createFiscal.telefono_contacto.trim() || null,
       });
       setMsg({
         type: 'ok',
@@ -83,6 +94,7 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
       setCreditLimit('50000');
       setCurrency('Bs.');
       setActive(true);
+      setCreateFiscal(EMPTY_FISCAL_FORM);
       await Promise.all([loadSuperbancas(), onRefreshWorkspace()]);
     } catch (err) {
       setMsg({
@@ -100,6 +112,12 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
     setEditCreditLimit(String(sb.credit_limit));
     setEditCurrency(sb.currency || 'Bs.');
     setEditPassword('');
+    setEditFiscal({
+      razon_social: sb.razon_social ?? '',
+      rif: sb.rif ?? '',
+      direccion_fiscal: sb.direccion_fiscal ?? '',
+      telefono_contacto: sb.telefono_contacto ?? '',
+    });
     setMsg(null);
   };
 
@@ -119,6 +137,10 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
         credit_limit: parsedLimit,
         currency: editCurrency,
         password: editPassword.trim() ? editPassword : undefined,
+        razon_social: editFiscal.razon_social.trim(),
+        rif: editFiscal.rif.trim(),
+        direccion_fiscal: editFiscal.direccion_fiscal.trim(),
+        telefono_contacto: editFiscal.telefono_contacto.trim(),
       });
       setMsg({
         type: 'ok',
@@ -267,6 +289,8 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
           </div>
         </div>
 
+        <FiscalDataAccordion value={createFiscal} onChange={setCreateFiscal} />
+
         {msg && (
           <div
             className={`rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
@@ -367,6 +391,8 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
             </div>
           </div>
 
+          <FiscalDataAccordion value={editFiscal} onChange={setEditFiscal} />
+
           <div className="flex justify-end">
             <button
               type="submit"
@@ -399,6 +425,7 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
           <thead className="border-b border-white/10 bg-white/[0.02] text-slate-300">
             <tr>
               <th className="px-4 py-3">Superbanca / Código</th>
+              <th className="px-4 py-3">Datos Fiscales</th>
               <th className="px-4 py-3">Usuario Admin</th>
               <th className="px-4 py-3 text-right">Límite Global</th>
               <th className="px-4 py-3 text-right">Estructura Subordinada</th>
@@ -409,7 +436,7 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
           <tbody className="divide-y divide-white/[0.06]">
             {superbancas.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                   No hay Superbancas registradas.
                 </td>
               </tr>
@@ -421,6 +448,28 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
                     <div className="font-mono text-[11px] text-emerald-300">
                       {sb.code} · {sb.currency}
                     </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    {sb.razon_social || sb.rif || sb.telefono_contacto || sb.direccion_fiscal ? (
+                      <div className="space-y-0.5 max-w-[200px]">
+                        {sb.razon_social && (
+                          <div className="truncate font-medium text-slate-200" title={sb.razon_social}>
+                            {sb.razon_social}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-x-2 font-mono text-[11px] text-slate-400">
+                          {sb.rif && <span>RIF: {sb.rif}</span>}
+                          {sb.telefono_contacto && <span>{sb.telefono_contacto}</span>}
+                        </div>
+                        {sb.direccion_fiscal && (
+                          <div className="truncate text-[11px] text-slate-500" title={sb.direccion_fiscal}>
+                            {sb.direccion_fiscal}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-slate-500">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-3 font-mono text-slate-200">{sb.username}</td>
                   <td className="px-4 py-3 text-right font-mono font-bold text-white tabular-nums">

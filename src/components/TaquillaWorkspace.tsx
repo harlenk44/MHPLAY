@@ -135,6 +135,10 @@ export const TaquillaWorkspace: React.FC<TaquillaWorkspaceProps> = ({
             onTriggerSystemPrint={onPrintTicket}
             agencyName={currentUser.name}
             agencyCode={currentUser.code}
+            agencyRazonSocial={currentUser.razon_social}
+            agencyRif={currentUser.rif}
+            agencyDireccionFiscal={currentUser.direccion_fiscal}
+            agencyTelefonoContacto={currentUser.telefono_contacto}
           />
         )}
       </main>

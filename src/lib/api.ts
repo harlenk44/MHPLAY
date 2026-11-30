@@ -3,6 +3,8 @@ import type {
   AnimalitoEntry,
   ApiProvider,
   ApiProviderType,
+  CorporateBulkResponse,
+  CorporateConfigRowPayload,
   CuposStatusResponse,
   DrawResult,
   EffectivePermissions,
@@ -46,9 +48,10 @@ async function rpc<T>(fnName: string, params?: Record<string, unknown>): Promise
       msg.includes('Could not find the function') ||
       msg.includes('Could not find the table')
     ) {
-      throw new SchemaNotMigratedError(
-        'Falta ejecutar el script SQL 001_mhplay_schema.sql en el SQL Editor de tu proyecto Supabase.'
-      );
+      const hint = fnName.includes('corporate')
+        ? 'Falta ejecutar el script SQL 010_mhplay_corporate_config_bulk.sql en el SQL Editor de tu proyecto Supabase.'
+        : 'Falta ejecutar el script SQL 001_mhplay_schema.sql en el SQL Editor de tu proyecto Supabase.';
+      throw new SchemaNotMigratedError(hint);
     }
     throw new Error(msg);
   }
@@ -100,6 +103,10 @@ export const api = {
     password: string;
     commission_pct: number;
     max_bet_limit: number;
+    razon_social?: string | null;
+    rif?: string | null;
+    direccion_fiscal?: string | null;
+    telefono_contacto?: string | null;
   }) =>
     rpc<{node: HierarchyNode}>('mhplay_create_node', {
       p_name: payload.name,
@@ -109,6 +116,10 @@ export const api = {
       p_password: payload.password,
       p_commission_pct: payload.commission_pct,
       p_max_bet_limit: payload.max_bet_limit,
+      p_razon_social: payload.razon_social ?? null,
+      p_rif: payload.rif ?? null,
+      p_direccion_fiscal: payload.direccion_fiscal ?? null,
+      p_telefono_contacto: payload.telefono_contacto ?? null,
     }),
 
   updateNode: (
@@ -119,6 +130,10 @@ export const api = {
       max_bet_limit: number;
       active: boolean;
       password: string;
+      razon_social: string | null;
+      rif: string | null;
+      direccion_fiscal: string | null;
+      telefono_contacto: string | null;
     }>
   ) =>
     rpc<{node: HierarchyNode}>('mhplay_update_node', {
@@ -128,6 +143,10 @@ export const api = {
       p_max_bet_limit: payload.max_bet_limit ?? null,
       p_active: payload.active ?? null,
       p_password: payload.password ?? null,
+      p_razon_social: payload.razon_social === undefined ? null : payload.razon_social,
+      p_rif: payload.rif === undefined ? null : payload.rif,
+      p_direccion_fiscal: payload.direccion_fiscal === undefined ? null : payload.direccion_fiscal,
+      p_telefono_contacto: payload.telefono_contacto === undefined ? null : payload.telefono_contacto,
     }),
 
   getProducts: () => rpc<{products: LotteryProduct[]}>('mhplay_get_products'),
@@ -197,7 +216,7 @@ export const api = {
     limite_final?: number;
     limite_terminal?: number;
   }) =>
-    rpc<{ok: boolean; id: number}>('mhplay_upsert_tope', {
+    rpc<{ok: boolean; id: number; clamped_count?: number}>('mhplay_upsert_tope', {
       p_nodo_id: payload.nodo_id,
       p_producto_id: payload.producto_id,
       p_numero_animal: payload.numero_animal,
@@ -211,6 +230,52 @@ export const api = {
       p_limite_tiempo: payload.limite_tiempo ?? 0,
       p_limite_final: payload.limite_final ?? 0,
       p_limite_terminal: payload.limite_terminal ?? 0,
+    }),
+
+  bulkUpsertCorporateConfig: (payload: {
+    banca_id?: number | null;
+    listero_id?: number | null;
+    agencia_id?: number | null;
+    product_ids?: number[] | null;
+    monedas?: string[];
+    porcentaje: number;
+    participa: number;
+    limite_minimo: number;
+    venta_fraccion: number;
+    monto_maximo: number;
+    limite_tiempo: number;
+    limite_final: number;
+    limite_terminal: number;
+    cascade_children?: boolean;
+  }) =>
+    rpc<CorporateBulkResponse>('mhplay_bulk_upsert_corporate_config', {
+      p_banca_id: payload.banca_id ?? null,
+      p_listero_id: payload.listero_id ?? null,
+      p_agencia_id: payload.agencia_id ?? null,
+      p_product_ids: payload.product_ids && payload.product_ids.length > 0 ? payload.product_ids : null,
+      p_monedas: payload.monedas && payload.monedas.length > 0 ? payload.monedas : ['BOLIVARES', 'DOLARES'],
+      p_porcentaje: payload.porcentaje,
+      p_participa: payload.participa,
+      p_limite_minimo: payload.limite_minimo,
+      p_venta_fraccion: payload.venta_fraccion,
+      p_monto_maximo: payload.monto_maximo,
+      p_limite_tiempo: payload.limite_tiempo,
+      p_limite_final: payload.limite_final,
+      p_limite_terminal: payload.limite_terminal,
+      p_cascade_children: payload.cascade_children ?? false,
+    }),
+
+  batchSaveCorporateRows: (payload: {
+    banca_id?: number | null;
+    listero_id?: number | null;
+    agencia_id?: number | null;
+    rows: CorporateConfigRowPayload[];
+  }) =>
+    rpc<CorporateBulkResponse>('mhplay_batch_save_corporate_rows', {
+      p_banca_id: payload.banca_id ?? null,
+      p_listero_id: payload.listero_id ?? null,
+      p_agencia_id: payload.agencia_id ?? null,
+      p_rows: payload.rows,
     }),
 
   deleteTope: (id: number) => rpc<{ok: boolean}>('mhplay_delete_tope', {p_id: id}),
@@ -459,6 +524,10 @@ export const api = {
     credit_limit: number;
     currency: string;
     active: boolean;
+    razon_social?: string | null;
+    rif?: string | null;
+    direccion_fiscal?: string | null;
+    telefono_contacto?: string | null;
   }) =>
     rpc<{superbanca: MasterSuperbanca}>('mhplay_master_create_superbanca', {
       p_name: payload.name,
@@ -468,6 +537,10 @@ export const api = {
       p_credit_limit: payload.credit_limit,
       p_currency: payload.currency,
       p_active: payload.active,
+      p_razon_social: payload.razon_social ?? null,
+      p_rif: payload.rif ?? null,
+      p_direccion_fiscal: payload.direccion_fiscal ?? null,
+      p_telefono_contacto: payload.telefono_contacto ?? null,
     }),
 
   masterUpdateSuperbanca: (
@@ -478,6 +551,10 @@ export const api = {
       currency?: string;
       active?: boolean;
       password?: string;
+      razon_social?: string | null;
+      rif?: string | null;
+      direccion_fiscal?: string | null;
+      telefono_contacto?: string | null;
     }
   ) =>
     rpc<{superbanca: MasterSuperbanca}>('mhplay_master_update_superbanca', {
@@ -487,6 +564,10 @@ export const api = {
       p_currency: payload.currency ?? null,
       p_active: payload.active ?? null,
       p_password: payload.password ?? null,
+      p_razon_social: payload.razon_social === undefined ? null : payload.razon_social,
+      p_rif: payload.rif === undefined ? null : payload.rif,
+      p_direccion_fiscal: payload.direccion_fiscal === undefined ? null : payload.direccion_fiscal,
+      p_telefono_contacto: payload.telefono_contacto === undefined ? null : payload.telefono_contacto,
     }),
 
   // ---- Módulo Máster 3: Superbanca Maestra (Solo Ventas) ----

@@ -40,6 +40,18 @@ export function buildEscPosReceipt(ticket: Ticket, settings: PrinterSettings): U
   // Normal size
   pushBytes(0x1d, 0x21, 0x00);
   pushBytes(0x1b, 0x45, 0x00);
+  if (ticket.agency_razon_social) {
+    pushText(ticket.agency_razon_social);
+  }
+  if (ticket.agency_rif) {
+    pushText(`RIF: ${ticket.agency_rif}`);
+  }
+  if (ticket.agency_direccion_fiscal) {
+    pushText(ticket.agency_direccion_fiscal);
+  }
+  if (ticket.agency_telefono_contacto) {
+    pushText(`TEL: ${ticket.agency_telefono_contacto}`);
+  }
   if (settings.header_subtitle) {
     pushText(settings.header_subtitle);
   }

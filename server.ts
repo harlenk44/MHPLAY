@@ -142,6 +142,16 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_ticket_items_ticket ON ticket_items(ticket_id);
 `);
 
+// Idempotent fiscal columns on SQLite nodes table
+const existingNodeCols = new Set(
+  (db.prepare(`PRAGMA table_info(nodes)`).all() as {name: string}[]).map((c) => c.name)
+);
+for (const col of ['razon_social', 'rif', 'direccion_fiscal', 'telefono_contacto']) {
+  if (!existingNodeCols.has(col)) {
+    db.exec(`ALTER TABLE nodes ADD COLUMN ${col} TEXT DEFAULT NULL`);
+  }
+}
+
 // ============================================================================
 // Seed Default 6 Venezuelan Animalitos Products (Idempotent)
 // ============================================================================
@@ -218,6 +228,10 @@ interface AuthedNode {
   commission_pct: number;
   max_bet_limit: number;
   active: number;
+  razon_social?: string | null;
+  rif?: string | null;
+  direccion_fiscal?: string | null;
+  telefono_contacto?: string | null;
   created_at: string;
 }
 
@@ -240,7 +254,8 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
   const tokenHash = hashSessionToken(token);
   const row = db
     .prepare(
-      `SELECT n.id, n.code, n.name, n.role, n.parent_id, n.username, n.commission_pct, n.max_bet_limit, n.active, n.created_at
+      `SELECT n.id, n.code, n.name, n.role, n.parent_id, n.username, n.commission_pct, n.max_bet_limit, n.active,
+              n.razon_social, n.rif, n.direccion_fiscal, n.telefono_contacto, n.created_at
        FROM sessions s
        JOIN nodes n ON n.id = s.node_id
        WHERE s.token_hash = ? AND s.expires_at > ?`
@@ -601,7 +616,8 @@ app.get('/api/hierarchy', requireAuth, (req: AuthedRequest, res) => {
   const nodes = db
     .prepare(
       `SELECT n.id, n.code, n.name, n.role, n.parent_id, p.name AS parent_name,
-              n.username, n.commission_pct, n.max_bet_limit, n.active, n.created_at
+              n.username, n.commission_pct, n.max_bet_limit, n.active,
+              n.razon_social, n.rif, n.direccion_fiscal, n.telefono_contacto, n.created_at
        FROM nodes n
        LEFT JOIN nodes p ON p.id = n.parent_id
        WHERE n.id IN (${placeholders})
@@ -685,12 +701,36 @@ app.post('/api/hierarchy', requireAuth, (req: AuthedRequest, res) => {
   }
 
   const code = generateNodeCode(role);
+  const cleanOpt = (val: unknown, maxLen: number, upper = false): string | null => {
+    const s = String(val ?? '').trim().slice(0, maxLen);
+    if (!s) return null;
+    return upper ? s.toUpperCase() : s;
+  };
+  const razonSocial = cleanOpt(req.body?.razon_social, 120);
+  const rif = cleanOpt(req.body?.rif, 40, true);
+  const direccionFiscal = cleanOpt(req.body?.direccion_fiscal, 240);
+  const telefonoContacto = cleanOpt(req.body?.telefono_contacto, 40);
+
   const result = db
     .prepare(
-      `INSERT INTO nodes (code, name, role, parent_id, username, password_hash, commission_pct, max_bet_limit, active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`
+      `INSERT INTO nodes (code, name, role, parent_id, username, password_hash, commission_pct, max_bet_limit, active,
+                          razon_social, rif, direccion_fiscal, telefono_contacto)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
     )
-    .run(code, name, role, parentId, username, hashPassword(password), commissionPct, maxBetLimit);
+    .run(
+      code,
+      name,
+      role,
+      parentId,
+      username,
+      hashPassword(password),
+      commissionPct,
+      maxBetLimit,
+      razonSocial,
+      rif,
+      direccionFiscal,
+      telefonoContacto
+    );
 
   const createdId = Number(result.lastInsertRowid);
   if (role === 'agencia') {
@@ -703,7 +743,8 @@ app.post('/api/hierarchy', requireAuth, (req: AuthedRequest, res) => {
   const created = db
     .prepare(
       `SELECT n.id, n.code, n.name, n.role, n.parent_id, p.name AS parent_name,
-              n.username, n.commission_pct, n.max_bet_limit, n.active, n.created_at
+              n.username, n.commission_pct, n.max_bet_limit, n.active,
+              n.razon_social, n.rif, n.direccion_fiscal, n.telefono_contacto, n.created_at
        FROM nodes n LEFT JOIN nodes p ON p.id = n.parent_id
        WHERE n.id = ?`
     )
@@ -743,6 +784,17 @@ app.patch('/api/hierarchy/:id', requireAuth, (req: AuthedRequest, res) => {
     req.body?.active !== undefined ? (req.body.active ? 1 : 0) : target.active;
   const newPassword = req.body?.password ? String(req.body.password) : '';
 
+  const nextOpt = (raw: unknown, current: string | null | undefined, maxLen: number, upper = false) => {
+    if (raw === undefined) return current ?? null;
+    const s = String(raw ?? '').trim().slice(0, maxLen);
+    if (!s) return null;
+    return upper ? s.toUpperCase() : s;
+  };
+  const razonSocial = nextOpt(req.body?.razon_social, target.razon_social, 120);
+  const rif = nextOpt(req.body?.rif, target.rif, 40, true);
+  const direccionFiscal = nextOpt(req.body?.direccion_fiscal, target.direccion_fiscal, 240);
+  const telefonoContacto = nextOpt(req.body?.telefono_contacto, target.telefono_contacto, 40);
+
   if (target.role === 'superbanca' && active === 0) {
     res.status(400).json({error: 'No se puede desactivar la cuenta Superbanca principal.'});
     return;
@@ -766,12 +818,16 @@ app.patch('/api/hierarchy/:id', requireAuth, (req: AuthedRequest, res) => {
       return;
     }
     db.prepare(
-      `UPDATE nodes SET name = ?, commission_pct = ?, max_bet_limit = ?, active = ?, password_hash = ? WHERE id = ?`
-    ).run(name, commissionPct, maxBetLimit, active, hashPassword(newPassword), targetId);
+      `UPDATE nodes SET name = ?, commission_pct = ?, max_bet_limit = ?, active = ?, password_hash = ?,
+                        razon_social = ?, rif = ?, direccion_fiscal = ?, telefono_contacto = ?
+       WHERE id = ?`
+    ).run(name, commissionPct, maxBetLimit, active, hashPassword(newPassword), razonSocial, rif, direccionFiscal, telefonoContacto, targetId);
   } else {
     db.prepare(
-      `UPDATE nodes SET name = ?, commission_pct = ?, max_bet_limit = ?, active = ? WHERE id = ?`
-    ).run(name, commissionPct, maxBetLimit, active, targetId);
+      `UPDATE nodes SET name = ?, commission_pct = ?, max_bet_limit = ?, active = ?,
+                        razon_social = ?, rif = ?, direccion_fiscal = ?, telefono_contacto = ?
+       WHERE id = ?`
+    ).run(name, commissionPct, maxBetLimit, active, razonSocial, rif, direccionFiscal, telefonoContacto, targetId);
   }
 
   if (active === 0) {
@@ -781,7 +837,8 @@ app.patch('/api/hierarchy/:id', requireAuth, (req: AuthedRequest, res) => {
   const updated = db
     .prepare(
       `SELECT n.id, n.code, n.name, n.role, n.parent_id, p.name AS parent_name,
-              n.username, n.commission_pct, n.max_bet_limit, n.active, n.created_at
+              n.username, n.commission_pct, n.max_bet_limit, n.active,
+              n.razon_social, n.rif, n.direccion_fiscal, n.telefono_contacto, n.created_at
        FROM nodes n LEFT JOIN nodes p ON p.id = n.parent_id
        WHERE n.id = ?`
     )
@@ -969,6 +1026,8 @@ app.get('/api/tickets', requireAuth, (req: AuthedRequest, res) => {
     .prepare(
       `SELECT t.*,
               ag.name AS agency_name, ag.code AS agency_code,
+              ag.razon_social AS agency_razon_social, ag.rif AS agency_rif,
+              ag.direccion_fiscal AS agency_direccion_fiscal, ag.telefono_contacto AS agency_telefono_contacto,
               seller.name AS sold_by_name,
               payer.name AS paid_by_name
        FROM tickets t
@@ -1142,6 +1201,8 @@ app.post('/api/tickets', requireAuth, (req: AuthedRequest, res) => {
   const createdRow = db
     .prepare(
       `SELECT t.*, ag.name AS agency_name, ag.code AS agency_code,
+              ag.razon_social AS agency_razon_social, ag.rif AS agency_rif,
+              ag.direccion_fiscal AS agency_direccion_fiscal, ag.telefono_contacto AS agency_telefono_contacto,
               seller.name AS sold_by_name, payer.name AS paid_by_name
        FROM tickets t
        JOIN nodes ag ON ag.id = t.agency_id
@@ -1168,6 +1229,8 @@ app.get('/api/tickets/verify', requireAuth, (req: AuthedRequest, res) => {
   const row = db
     .prepare(
       `SELECT t.*, ag.name AS agency_name, ag.code AS agency_code,
+              ag.razon_social AS agency_razon_social, ag.rif AS agency_rif,
+              ag.direccion_fiscal AS agency_direccion_fiscal, ag.telefono_contacto AS agency_telefono_contacto,
               seller.name AS sold_by_name, payer.name AS paid_by_name
        FROM tickets t
        JOIN nodes ag ON ag.id = t.agency_id
@@ -1215,6 +1278,8 @@ app.post('/api/tickets/:id/pay', requireAuth, (req: AuthedRequest, res) => {
   const updatedRow = db
     .prepare(
       `SELECT t.*, ag.name AS agency_name, ag.code AS agency_code,
+              ag.razon_social AS agency_razon_social, ag.rif AS agency_rif,
+              ag.direccion_fiscal AS agency_direccion_fiscal, ag.telefono_contacto AS agency_telefono_contacto,
               seller.name AS sold_by_name, payer.name AS paid_by_name
        FROM tickets t
        JOIN nodes ag ON ag.id = t.agency_id
@@ -1261,6 +1326,8 @@ app.post('/api/tickets/:id/void', requireAuth, (req: AuthedRequest, res) => {
   const updatedRow = db
     .prepare(
       `SELECT t.*, ag.name AS agency_name, ag.code AS agency_code,
+              ag.razon_social AS agency_razon_social, ag.rif AS agency_rif,
+              ag.direccion_fiscal AS agency_direccion_fiscal, ag.telefono_contacto AS agency_telefono_contacto,
               seller.name AS sold_by_name, payer.name AS paid_by_name
        FROM tickets t
        JOIN nodes ag ON ag.id = t.agency_id
@@ -1479,7 +1546,9 @@ app.get('/api/reports', requireAuth, (req: AuthedRequest, res) => {
 
   const allNodes = db
     .prepare(
-      `SELECT id, code, name, role, parent_id, commission_pct FROM nodes WHERE id IN (${placeholders}) ORDER BY id ASC`
+      `SELECT id, code, name, role, parent_id, commission_pct,
+              razon_social, rif, direccion_fiscal, telefono_contacto
+       FROM nodes WHERE id IN (${placeholders}) ORDER BY id ASC`
     )
     .all(...subtreeIds) as {
     id: number;
@@ -1488,6 +1557,10 @@ app.get('/api/reports', requireAuth, (req: AuthedRequest, res) => {
     role: Role;
     parent_id: number | null;
     commission_pct: number;
+    razon_social: string | null;
+    rif: string | null;
+    direccion_fiscal: string | null;
+    telefono_contacto: string | null;
   }[];
 
   const summary = {
@@ -1567,6 +1640,10 @@ app.get('/api/reports', requireAuth, (req: AuthedRequest, res) => {
       name: node.name,
       role: node.role,
       commission_pct: node.commission_pct,
+      razon_social: node.razon_social,
+      rif: node.rif,
+      direccion_fiscal: node.direccion_fiscal,
+      telefono_contacto: node.telefono_contacto,
       tickets_sold: ticketsSold,
       tickets_pending: ticketsPending,
       tickets_won: ticketsWon,
@@ -2159,6 +2236,66 @@ app.post('/api/master/api-providers/fetch', async (req, res) => {
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'No se pudo consultar el endpoint externo.',
+    });
+  }
+});
+
+app.post('/api/corporate-config/bulk', async (req, res) => {
+  const token = String(
+    req.headers['x-mhplay-token'] ||
+      String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+  ).trim();
+  if (!token) {
+    res.status(401).json({error: 'Sesión no autenticada.'});
+    return;
+  }
+  const b = req.body || {};
+  try {
+    const result = await callSupabaseRpc('mhplay_bulk_upsert_corporate_config', token, {
+      p_banca_id: b.banca_id ? Number(b.banca_id) : null,
+      p_listero_id: b.listero_id ? Number(b.listero_id) : null,
+      p_agencia_id: b.agencia_id ? Number(b.agencia_id) : null,
+      p_product_ids: Array.isArray(b.product_ids) && b.product_ids.length > 0 ? b.product_ids.map(Number) : null,
+      p_monedas: Array.isArray(b.monedas) && b.monedas.length > 0 ? b.monedas.map(String) : ['BOLIVARES', 'DOLARES'],
+      p_porcentaje: Number(b.porcentaje) || 0,
+      p_participa: Number(b.participa) || 0,
+      p_limite_minimo: Number(b.limite_minimo) || 0,
+      p_venta_fraccion: Number(b.venta_fraccion) || 0,
+      p_monto_maximo: Number(b.monto_maximo) || 500000,
+      p_limite_tiempo: Number(b.limite_tiempo) || 0,
+      p_limite_final: Number(b.limite_final) || 0,
+      p_limite_terminal: Number(b.limite_terminal) || 0,
+      p_cascade_children: Boolean(b.cascade_children),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'No se pudo aplicar la configuración corporativa masiva.',
+    });
+  }
+});
+
+app.put('/api/corporate-config/batch', async (req, res) => {
+  const token = String(
+    req.headers['x-mhplay-token'] ||
+      String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+  ).trim();
+  if (!token) {
+    res.status(401).json({error: 'Sesión no autenticada.'});
+    return;
+  }
+  const b = req.body || {};
+  try {
+    const result = await callSupabaseRpc('mhplay_batch_save_corporate_rows', token, {
+      p_banca_id: b.banca_id ? Number(b.banca_id) : null,
+      p_listero_id: b.listero_id ? Number(b.listero_id) : null,
+      p_agencia_id: b.agencia_id ? Number(b.agencia_id) : null,
+      p_rows: Array.isArray(b.rows) ? b.rows : [],
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'No se pudieron guardar los cambios corporativos.',
     });
   }
 });

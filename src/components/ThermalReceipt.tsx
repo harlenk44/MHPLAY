@@ -72,6 +72,18 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
         <div className="text-sm font-bold tracking-tight">
           {settings.header_title || ticket.agency_name}
         </div>
+        {ticket.agency_razon_social && (
+          <div className="mt-0.5 text-[10px] font-semibold">{ticket.agency_razon_social}</div>
+        )}
+        {ticket.agency_rif && (
+          <div className="text-[10px] font-semibold">RIF: {ticket.agency_rif}</div>
+        )}
+        {ticket.agency_direccion_fiscal && (
+          <div className="text-[9px] leading-tight">{ticket.agency_direccion_fiscal}</div>
+        )}
+        {ticket.agency_telefono_contacto && (
+          <div className="text-[9px]">TEL: {ticket.agency_telefono_contacto}</div>
+        )}
         {settings.header_subtitle && (
           <div className="mt-0.5 text-[10px]">{settings.header_subtitle}</div>
         )}

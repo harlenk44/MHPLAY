@@ -11,6 +11,10 @@ interface PrinterSettingsPanelProps {
   onTriggerSystemPrint: (ticket: Ticket) => void;
   agencyName: string;
   agencyCode: string;
+  agencyRazonSocial?: string | null;
+  agencyRif?: string | null;
+  agencyDireccionFiscal?: string | null;
+  agencyTelefonoContacto?: string | null;
 }
 
 export const PrinterSettingsPanel: React.FC<PrinterSettingsPanelProps> = ({
@@ -19,6 +23,10 @@ export const PrinterSettingsPanel: React.FC<PrinterSettingsPanelProps> = ({
   onTriggerSystemPrint,
   agencyName,
   agencyCode,
+  agencyRazonSocial,
+  agencyRif,
+  agencyDireccionFiscal,
+  agencyTelefonoContacto,
 }) => {
   const [form, setForm] = useState(settings);
   const [saving, setSaving] = useState(false);
@@ -36,6 +44,10 @@ export const PrinterSettingsPanel: React.FC<PrinterSettingsPanelProps> = ({
     agency_id: settings.node_id,
     agency_name: agencyName,
     agency_code: agencyCode,
+    agency_razon_social: agencyRazonSocial ?? null,
+    agency_rif: agencyRif ?? null,
+    agency_direccion_fiscal: agencyDireccionFiscal ?? null,
+    agency_telefono_contacto: agencyTelefonoContacto ?? null,
     listero_id: null,
     banca_id: null,
     sold_by_user_id: settings.node_id,

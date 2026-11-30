@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {BarChart3, Download, Eye, LogOut, Menu, RefreshCw, X} from 'lucide-react';
+import {BarChart3, Download, Eye, LogOut, Menu, Printer, RefreshCw, X} from 'lucide-react';
 import {api} from '../lib/api';
 import {
   formatMoney,
@@ -64,12 +64,21 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
     }
   };
 
+  const csvCell = (val: string | number | null | undefined) => {
+    const s = String(val ?? '');
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+
   const exportCsv = () => {
     if (!report) return;
     const headers = [
       'Tipo',
       'Codigo',
       'Entidad',
+      'Razon_Social',
+      'RIF',
+      'Direccion_Fiscal',
+      'Telefono_Contacto',
       'Superbanca_Padre',
       'Tickets_Vendidos',
       'Ventas_Brutas',
@@ -82,7 +91,11 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
       ...report.by_superbanca.map((sb) => [
         'Superbanca',
         sb.code,
-        `"${sb.name.replace(/"/g, '""')}"`,
+        csvCell(sb.name),
+        csvCell(sb.razon_social || ''),
+        csvCell(sb.rif || ''),
+        csvCell(sb.direccion_fiscal || ''),
+        csvCell(sb.telefono_contacto || ''),
         '-',
         sb.tickets_sold,
         sb.gross_sales.toFixed(2),
@@ -94,8 +107,12 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
       ...report.by_banca.map((bn) => [
         'Banca',
         bn.code,
-        `"${bn.name.replace(/"/g, '""')}"`,
-        `"${bn.superbanca_name.replace(/"/g, '""')}"`,
+        csvCell(bn.name),
+        csvCell(bn.razon_social || ''),
+        csvCell(bn.rif || ''),
+        csvCell(bn.direccion_fiscal || ''),
+        csvCell(bn.telefono_contacto || ''),
+        csvCell(bn.superbanca_name),
         bn.tickets_sold,
         bn.gross_sales.toFixed(2),
         bn.commission_amount.toFixed(2),
@@ -112,6 +129,19 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
     a.download = `mhplay-ventas-maestra-${fromDate}-${toDate}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handlePrintPdf = () => {
+    document.body.setAttribute('data-print-mode', 'report');
+    const cleanup = () => {
+      document.body.removeAttribute('data-print-mode');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(() => {
+      window.print();
+      setTimeout(cleanup, 1200);
+    }, 60);
   };
 
   const sidebarContent = (
@@ -289,6 +319,15 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
               </button>
               <button
                 type="button"
+                onClick={handlePrintPdf}
+                disabled={!report}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/[0.12] disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Exportar PDF / Imprimir
+              </button>
+              <button
+                type="button"
                 onClick={exportCsv}
                 disabled={!report}
                 className="btn-emerald inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 whitespace-nowrap shrink-0"
@@ -360,6 +399,7 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
               <thead className="border-b border-white/10 bg-white/[0.02] text-slate-300">
                 <tr>
                   <th className="px-4 py-3">Superbanca</th>
+                  <th className="px-4 py-3">Datos Fiscales</th>
                   <th className="px-4 py-3 text-right">Bancas</th>
                   <th className="px-4 py-3 text-right">Tickets</th>
                   <th className="px-4 py-3 text-right">Ventas Brutas</th>
@@ -372,13 +412,13 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
               <tbody className="divide-y divide-white/[0.06]">
                 {loading ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                       Calculando cifras consolidadas...
                     </td>
                   </tr>
                 ) : !report || report.by_superbanca.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                       No hay ventas registradas para las Superbancas asignadas en este período.
                     </td>
                   </tr>
@@ -390,6 +430,22 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
                         <div className="font-mono text-[11px] text-slate-400">
                           {sb.code} · {sb.currency}
                         </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        {sb.razon_social || sb.rif || sb.telefono_contacto ? (
+                          <div className="space-y-0.5 max-w-[190px]">
+                            {sb.razon_social && (
+                              <div className="truncate font-medium text-slate-200">{sb.razon_social}</div>
+                            )}
+                            <div className="font-mono text-[11px] text-slate-400">
+                              {[sb.rif ? `RIF: ${sb.rif}` : null, sb.telefono_contacto]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-500">—</span>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-slate-300 tabular-nums">
                         {sb.bancas_count}
@@ -437,6 +493,7 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
               <thead className="border-b border-white/10 bg-white/[0.02] text-slate-300">
                 <tr>
                   <th className="px-4 py-3">Banca</th>
+                  <th className="px-4 py-3">Datos Fiscales</th>
                   <th className="px-4 py-3">Superbanca</th>
                   <th className="px-4 py-3 text-right">Tickets</th>
                   <th className="px-4 py-3 text-right">Ventas Brutas</th>
@@ -449,7 +506,7 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
               <tbody className="divide-y divide-white/[0.06]">
                 {!report || report.by_banca.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                       Sin movimientos de Bancas en el rango seleccionado.
                     </td>
                   </tr>
@@ -459,6 +516,22 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
                       <td className="px-4 py-3">
                         <span className="font-semibold text-white">{bn.name}</span>{' '}
                         <span className="font-mono text-[11px] text-slate-400">({bn.code})</span>
+                      </td>
+                      <td className="px-4 py-3">
+                        {bn.razon_social || bn.rif || bn.telefono_contacto ? (
+                          <div className="space-y-0.5 max-w-[190px]">
+                            {bn.razon_social && (
+                              <div className="truncate font-medium text-slate-200">{bn.razon_social}</div>
+                            )}
+                            <div className="font-mono text-[11px] text-slate-400">
+                              {[bn.rif ? `RIF: ${bn.rif}` : null, bn.telefono_contacto]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-500">—</span>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-slate-300">{bn.superbanca_name}</td>
                       <td className="px-4 py-3 text-right font-mono text-slate-300 tabular-nums">
@@ -543,6 +616,64 @@ export const SuperbancaMaestraWorkspace: React.FC<SuperbancaMaestraWorkspaceProp
               </tbody>
             </table>
           </div>
+
+          {report && (
+            <div id="report-print-area" className="hidden">
+              <div className="mb-4 border-b-2 border-slate-800 pb-3">
+                <h1 className="text-lg font-bold text-slate-900">
+                  MHplay Auditoría · Consolidado de Ventas y Datos Fiscales
+                </h1>
+                <p className="text-xs text-slate-600">
+                  Período: {fromDate} al {toDate}
+                </p>
+              </div>
+              <table className="w-full border-collapse text-left text-[10px]">
+                <thead>
+                  <tr className="border-b border-slate-400 bg-slate-100">
+                    <th className="p-1.5">Tipo / Entidad</th>
+                    <th className="p-1.5">Razón Social / RIF / Dirección Fiscal</th>
+                    <th className="p-1.5 text-right">Tickets</th>
+                    <th className="p-1.5 text-right">Ventas Brutas</th>
+                    <th className="p-1.5 text-right">Comisiones</th>
+                    <th className="p-1.5 text-right">Premios</th>
+                    <th className="p-1.5 text-right">Utilidad Neta</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.by_superbanca.map((sb) => (
+                    <tr key={`sb-${sb.superbanca_id}`} className="border-b border-slate-200 font-semibold">
+                      <td className="p-1.5">Superbanca · {sb.name} ({sb.code})</td>
+                      <td className="p-1.5 font-normal">
+                        {[sb.razon_social, sb.rif ? `RIF: ${sb.rif}` : null, sb.telefono_contacto, sb.direccion_fiscal]
+                          .filter(Boolean)
+                          .join(' · ') || '—'}
+                      </td>
+                      <td className="p-1.5 text-right font-mono">{sb.tickets_sold}</td>
+                      <td className="p-1.5 text-right font-mono">{formatMoney(sb.gross_sales, sb.currency)}</td>
+                      <td className="p-1.5 text-right font-mono">{formatMoney(sb.commission_amount, sb.currency)}</td>
+                      <td className="p-1.5 text-right font-mono">{formatMoney(sb.prizes_generated, sb.currency)}</td>
+                      <td className="p-1.5 text-right font-mono">{formatMoney(sb.net_profit, sb.currency)}</td>
+                    </tr>
+                  ))}
+                  {report.by_banca.map((bn) => (
+                    <tr key={`bn-${bn.banca_id}`} className="border-b border-slate-200">
+                      <td className="p-1.5">Banca · {bn.name} ({bn.code})</td>
+                      <td className="p-1.5">
+                        {[bn.razon_social, bn.rif ? `RIF: ${bn.rif}` : null, bn.telefono_contacto, bn.direccion_fiscal]
+                          .filter(Boolean)
+                          .join(' · ') || '—'}
+                      </td>
+                      <td className="p-1.5 text-right font-mono">{bn.tickets_sold}</td>
+                      <td className="p-1.5 text-right font-mono">{formatMoney(bn.gross_sales)}</td>
+                      <td className="p-1.5 text-right font-mono">{formatMoney(bn.commission_amount)}</td>
+                      <td className="p-1.5 text-right font-mono">{formatMoney(bn.prizes_generated)}</td>
+                      <td className="p-1.5 text-right font-mono">{formatMoney(bn.net_profit)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </main>
       </div>
     </div>

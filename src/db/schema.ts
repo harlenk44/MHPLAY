@@ -21,6 +21,10 @@ export const nodes = pgTable('nodes', {
   commission_pct: doublePrecision('commission_pct').notNull().default(0),
   max_bet_limit: doublePrecision('max_bet_limit').notNull().default(10000),
   active: integer('active').notNull().default(1),
+  razon_social: text('razon_social'),
+  rif: text('rif'),
+  direccion_fiscal: text('direccion_fiscal'),
+  telefono_contacto: text('telefono_contacto'),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

@@ -9,6 +9,8 @@ import {
   Plus,
   Power,
   RefreshCw,
+  RotateCcw,
+  Save,
   ShieldAlert,
   Trash2,
   Unlock,
@@ -30,6 +32,11 @@ import {
   type Role,
   type TopeJugada,
 } from '../shared/animalitos';
+import {
+  EMPTY_FISCAL_FORM,
+  FiscalDataAccordion,
+  type FiscalFormValues,
+} from './FiscalDataAccordion';
 
 interface HierarchyPanelProps {
   nodes: HierarchyNode[];
@@ -65,8 +72,18 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
   const [password, setPassword] = useState('');
   const [commissionPct, setCommissionPct] = useState('15');
   const [maxBetLimit, setMaxBetLimit] = useState('5000');
+  const [createFiscal, setCreateFiscal] = useState<FiscalFormValues>(EMPTY_FISCAL_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [editNode, setEditNode] = useState<HierarchyNode | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editCommissionPct, setEditCommissionPct] = useState('');
+  const [editMaxBetLimit, setEditMaxBetLimit] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+  const [editFiscal, setEditFiscal] = useState<FiscalFormValues>(EMPTY_FISCAL_FORM);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const [resetNode, setResetNode] = useState<HierarchyNode | null>(null);
   const [resetPasswordVal, setResetPasswordVal] = useState('');
@@ -87,15 +104,19 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
   const [listeroFilterId, setListeroFilterId] = useState<string>('all');
   const [agenciaFilterId, setAgenciaFilterId] = useState<string>('all');
 
+  const canSelectGlobal =
+    currentUser.role === 'superbanca' || currentUser.role === 'ROLE_MASTER_ADMIN';
+
   const bancasOptions = useMemo(() => nodes.filter((n) => n.role === 'banca'), [nodes]);
 
   const listerosOptions = useMemo(() => {
     return nodes.filter((n) => {
       if (n.role !== 'listero') return false;
-      if (bancaFilterId === 'all') return true;
-      return n.parent_id === Number(bancaFilterId);
+      if (bancaFilterId !== 'all') return n.parent_id === Number(bancaFilterId);
+      if (currentUser.role === 'banca') return n.parent_id === currentUser.id;
+      return true;
     });
-  }, [nodes, bancaFilterId]);
+  }, [nodes, bancaFilterId, currentUser]);
 
   const agenciasOptions = useMemo(() => {
     return nodes.filter((n) => {
@@ -103,22 +124,86 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
       if (listeroFilterId !== 'all') {
         return n.parent_id === Number(listeroFilterId);
       }
-      if (bancaFilterId !== 'all') {
+      if (currentUser.role === 'listero') {
+        return n.parent_id === currentUser.id;
+      }
+      if (bancaFilterId !== 'all' || currentUser.role === 'banca') {
+        const targetBancaId =
+          bancaFilterId !== 'all' ? Number(bancaFilterId) : currentUser.id;
         const listeroIds = new Set(
-          nodes.filter((x) => x.role === 'listero' && x.parent_id === Number(bancaFilterId)).map((x) => x.id)
+          nodes
+            .filter((x) => x.role === 'listero' && x.parent_id === targetBancaId)
+            .map((x) => x.id)
         );
         return n.parent_id !== null && listeroIds.has(n.parent_id);
       }
       return true;
     });
-  }, [nodes, bancaFilterId, listeroFilterId]);
+  }, [nodes, bancaFilterId, listeroFilterId, currentUser]);
 
   const corpNodeId = useMemo(() => {
     if (agenciaFilterId !== 'all') return agenciaFilterId;
     if (listeroFilterId !== 'all') return listeroFilterId;
     if (bancaFilterId !== 'all') return bancaFilterId;
-    return currentUser.role === 'superbanca' ? 'global' : String(currentUser.id);
-  }, [agenciaFilterId, listeroFilterId, bancaFilterId, currentUser]);
+    return canSelectGlobal ? 'global' : String(currentUser.id);
+  }, [agenciaFilterId, listeroFilterId, bancaFilterId, canSelectGlobal, currentUser]);
+
+  const effectiveHierarchyParams = useMemo(() => {
+    const bancaId =
+      bancaFilterId !== 'all'
+        ? Number(bancaFilterId)
+        : currentUser.role === 'banca'
+        ? currentUser.id
+        : null;
+    const listeroId =
+      listeroFilterId !== 'all'
+        ? Number(listeroFilterId)
+        : currentUser.role === 'listero'
+        ? currentUser.id
+        : null;
+    const agenciaId = agenciaFilterId !== 'all' ? Number(agenciaFilterId) : null;
+    return {banca_id: bancaId, listero_id: listeroId, agencia_id: agenciaId};
+  }, [bancaFilterId, listeroFilterId, agenciaFilterId, currentUser]);
+
+  const targetScopeInfo = useMemo(() => {
+    if (agenciaFilterId !== 'all') {
+      const n = nodes.find((x) => x.id === Number(agenciaFilterId));
+      return {
+        level: 'Agencia / Taquilla',
+        name: n ? `${n.name} (${n.code})` : `Agencia #${agenciaFilterId}`,
+        isLeaf: true,
+      };
+    }
+    if (listeroFilterId !== 'all') {
+      const n = nodes.find((x) => x.id === Number(listeroFilterId));
+      return {
+        level: 'Listero',
+        name: n ? `${n.name} (${n.code})` : `Listero #${listeroFilterId}`,
+        isLeaf: false,
+      };
+    }
+    if (bancaFilterId !== 'all') {
+      const n = nodes.find((x) => x.id === Number(bancaFilterId));
+      return {
+        level: 'Banca',
+        name: n ? `${n.name} (${n.code})` : `Banca #${bancaFilterId}`,
+        isLeaf: false,
+      };
+    }
+    if (canSelectGlobal) {
+      return {
+        level: 'Global / Superbanca',
+        name: 'Toda la Red (Valor Base Predeterminado)',
+        isLeaf: false,
+      };
+    }
+    return {
+      level: ROLE_LABELS[currentUser.role],
+      name: `${currentUser.name} (${currentUser.code})`,
+      isLeaf: false,
+    };
+  }, [agenciaFilterId, listeroFilterId, bancaFilterId, nodes, canSelectGlobal, currentUser]);
+
   const [corpMonedaFilter, setCorpMonedaFilter] = useState<string>('TODAS');
   const [corpTipoJuegoFilter, setCorpTipoJuegoFilter] = useState<string>('TODOS');
 
@@ -131,8 +216,9 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
   const [quickFinal, setQuickFinal] = useState('');
   const [quickTerminal, setQuickTerminal] = useState('');
   const [quickMoneda, setQuickMoneda] = useState('BOLIVARES');
+  const [quickCascadeChildren, setQuickCascadeChildren] = useState(false);
 
-  const [rowInputs, setRowInputs] = useState<Record<string, {
+  type CorpRowValues = {
     porcentaje: string;
     participa: string;
     limite_minimo: string;
@@ -141,59 +227,300 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
     limite_tiempo: string;
     limite_final: string;
     limite_terminal: string;
-  }>>({});
+  };
+  type CorpRowMeta = {
+    source: 'custom' | 'inherited' | 'default';
+    inheritedFrom: string | null;
+    topeId: number | null;
+    maxCap: number | null;
+    pctCap: number | null;
+    partCap: number | null;
+    sumCap: number | null;
+    capOwner: string | null;
+  };
+
+  const [rowInputs, setRowInputs] = useState<Record<string, CorpRowValues>>({});
+  const [savedRowSnapshots, setSavedRowSnapshots] = useState<Record<string, CorpRowValues>>({});
+  const [rowMetaMap, setRowMetaMap] = useState<Record<string, CorpRowMeta>>({});
 
   useEffect(() => {
-    const nextInputs: Record<string, any> = {};
+    const nextInputs: Record<string, CorpRowValues> = {};
+    const nextSnapshots: Record<string, CorpRowValues> = {};
+    const nextMeta: Record<string, CorpRowMeta> = {};
+
+    const targetNumId = corpNodeId === 'global' ? null : Number(corpNodeId);
+    const targetNode = targetNumId ? nodes.find((n) => n.id === targetNumId) : null;
+    const isTopLevel =
+      corpNodeId === 'global' || targetNode?.role === 'superbanca';
+
+    // Cadena de ancestros desde el padre directo hasta Global
+    const ancestorChain: (number | null)[] = [];
+    if (targetNumId !== null) {
+      let cursor = targetNode?.parent_id ?? null;
+      const visited = new Set<number>();
+      while (cursor && !visited.has(cursor)) {
+        visited.add(cursor);
+        ancestorChain.push(cursor);
+        const pNode = nodes.find((n) => n.id === cursor);
+        cursor = pNode?.parent_id ?? null;
+      }
+      // Incluir superiores visibles en topes que estén arriba de currentUser (para banca/listero)
+      const ownSubtreeIds = new Set(nodes.map((n) => n.id));
+      const externalAncestors: {id: number; rank: number}[] = [];
+      for (const t of topes) {
+        if (
+          t.nodo_id !== null &&
+          !ownSubtreeIds.has(t.nodo_id) &&
+          !ancestorChain.includes(t.nodo_id) &&
+          !externalAncestors.some((x) => x.id === t.nodo_id)
+        ) {
+          const rank =
+            t.nodo_rol === 'listero'
+              ? 1
+              : t.nodo_rol === 'banca'
+              ? 2
+              : t.nodo_rol === 'superbanca'
+              ? 3
+              : 4;
+          externalAncestors.push({id: t.nodo_id, rank});
+        }
+      }
+      externalAncestors.sort((a, b) => a.rank - b.rank);
+      for (const ext of externalAncestors) {
+        ancestorChain.push(ext.id);
+      }
+      ancestorChain.push(null);
+    }
+
+    const findBestNodeRule = (nId: number | null, prodId: number, m: string) => {
+      const candidates = topes.filter(
+        (t) =>
+          t.activo &&
+          t.nodo_id === nId &&
+          t.numero_animal === null &&
+          (t.moneda || 'BOLIVARES') === m &&
+          (t.producto_id === prodId || t.producto_id === null)
+      );
+      if (candidates.length === 0) return null;
+      candidates.sort((a, b) => {
+        const pa = a.producto_id !== null ? 0 : 1;
+        const pb = b.producto_id !== null ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        return b.id - a.id;
+      });
+      return candidates[0];
+    };
+
     for (const p of products) {
       for (const m of ['BOLIVARES', 'DOLARES']) {
         const key = `${corpNodeId}-${p.id}-${m}`;
-        const match = topes.find(
+        const directMatch = topes.find(
           (t) =>
             (t.nodo_id === null ? 'global' : String(t.nodo_id)) === corpNodeId &&
             t.producto_id === p.id &&
             t.numero_animal === null &&
             (t.moneda || 'BOLIVARES') === m
         );
-        nextInputs[key] = {
-          porcentaje: match ? String(match.porcentaje ?? 18) : '18',
-          participa: match ? String(match.participa ?? 35) : '35',
-          limite_minimo: match ? String(match.limite_minimo ?? '') : '',
-          venta_fraccion: match ? String(match.venta_fraccion ?? '') : '',
-          monto_maximo: match ? String(match.monto_maximo ?? 500000) : '500000',
-          limite_tiempo: match ? String(match.limite_tiempo ?? '') : '',
-          limite_final: match ? String(match.limite_final ?? '') : '',
-          limite_terminal: match ? String(match.limite_terminal ?? '') : '',
+
+        let inheritedMatch: TopeJugada | null = null;
+        if (!directMatch) {
+          for (const ancId of ancestorChain) {
+            const candidate = findBestNodeRule(ancId, p.id, m);
+            if (candidate) {
+              inheritedMatch = candidate;
+              break;
+            }
+          }
+        }
+
+        const chosen = directMatch || inheritedMatch;
+        const vals: CorpRowValues = {
+          porcentaje: chosen ? String(chosen.porcentaje ?? 18) : '18',
+          participa: chosen ? String(chosen.participa ?? 35) : '35',
+          limite_minimo: chosen && chosen.limite_minimo ? String(chosen.limite_minimo) : '',
+          venta_fraccion: chosen && chosen.venta_fraccion ? String(chosen.venta_fraccion) : '',
+          monto_maximo: chosen ? String(chosen.monto_maximo ?? (p.max_bet || 500000)) : String(p.max_bet || 500000),
+          limite_tiempo: chosen && chosen.limite_tiempo ? String(chosen.limite_tiempo) : '',
+          limite_final: chosen && chosen.limite_final ? String(chosen.limite_final) : '',
+          limite_terminal: chosen && chosen.limite_terminal ? String(chosen.limite_terminal) : '',
+        };
+
+        // Calcular Candado Jerárquico máximo permitido para este nodo
+        let maxCap: number | null = null;
+        let pctCap: number | null = null;
+        let partCap: number | null = null;
+        let sumCap: number | null = null;
+        let capOwner: string | null = null;
+        if (!isTopLevel) {
+          for (const ancId of ancestorChain) {
+            const ancRule = findBestNodeRule(ancId, p.id, m);
+            if (!ancRule) continue;
+            const ownerName = ancRule.nodo_nombre || 'Superbanca / Global';
+            if (maxCap === null || ancRule.monto_maximo < maxCap) {
+              maxCap = ancRule.monto_maximo;
+              capOwner = ownerName;
+            }
+            if (pctCap === null || ancRule.porcentaje < pctCap) {
+              pctCap = ancRule.porcentaje;
+            }
+            if (partCap === null || ancRule.participa < partCap) {
+              partCap = ancRule.participa;
+            }
+            const ancSum = (ancRule.porcentaje ?? 0) + (ancRule.participa ?? 0);
+            if (sumCap === null || ancSum < sumCap) {
+              sumCap = ancSum;
+              if (!capOwner) capOwner = ownerName;
+            }
+          }
+        }
+
+        nextInputs[key] = vals;
+        nextSnapshots[key] = {...vals};
+        nextMeta[key] = {
+          source: directMatch ? 'custom' : inheritedMatch ? 'inherited' : 'default',
+          inheritedFrom: inheritedMatch
+            ? inheritedMatch.nodo_nombre || 'Global / Superbanca'
+            : null,
+          topeId: directMatch ? directMatch.id : null,
+          maxCap,
+          pctCap,
+          partCap,
+          sumCap,
+          capOwner,
         };
       }
     }
+
     setRowInputs(nextInputs);
-  }, [topes, products, corpNodeId]);
+    setSavedRowSnapshots(nextSnapshots);
+    setRowMetaMap(nextMeta);
+  }, [topes, products, corpNodeId, nodes]);
+
+  const filteredCorpProducts = useMemo(() => {
+    return products.filter((p) => {
+      if (corpTipoJuegoFilter === 'ANIMAL' && isTripleProduct(p)) return false;
+      if (corpTipoJuegoFilter === 'TRIPLE' && !isTripleProduct(p)) return false;
+      return true;
+    });
+  }, [products, corpTipoJuegoFilter]);
+
+  const isRowDirty = useCallback(
+    (key: string) => {
+      const cur = rowInputs[key];
+      const snap = savedRowSnapshots[key];
+      if (!cur || !snap) return false;
+      return (
+        cur.porcentaje !== snap.porcentaje ||
+        cur.participa !== snap.participa ||
+        cur.limite_minimo !== snap.limite_minimo ||
+        cur.venta_fraccion !== snap.venta_fraccion ||
+        cur.monto_maximo !== snap.monto_maximo ||
+        cur.limite_tiempo !== snap.limite_tiempo ||
+        cur.limite_final !== snap.limite_final ||
+        cur.limite_terminal !== snap.limite_terminal
+      );
+    },
+    [rowInputs, savedRowSnapshots]
+  );
+
+  const dirtyRowEntries = useMemo(() => {
+    const entries: {key: string; prodId: number; moneda: string; vals: CorpRowValues}[] = [];
+    for (const p of products) {
+      for (const m of ['BOLIVARES', 'DOLARES']) {
+        const key = `${corpNodeId}-${p.id}-${m}`;
+        if (isRowDirty(key) && rowInputs[key]) {
+          entries.push({key, prodId: p.id, moneda: m, vals: rowInputs[key]});
+        }
+      }
+    }
+    return entries;
+  }, [products, corpNodeId, isRowDirty, rowInputs]);
+
+  const validateRowClientCandado = (
+    prodName: string,
+    moneda: string,
+    vals: CorpRowValues,
+    meta?: CorpRowMeta
+  ): string | null => {
+    const pct = Number(vals.porcentaje) || 0;
+    const part = Number(vals.participa) || 0;
+    const max = Number(vals.monto_maximo) || 0;
+    const min = Number(vals.limite_minimo) || 0;
+    if (max <= 0) {
+      return `${prodName} (${moneda}): el límite máximo debe ser mayor a 0.`;
+    }
+    if (pct < 0 || pct > 100 || part < 0 || part > 100) {
+      return `${prodName} (${moneda}): Porcentaje y Participa deben estar entre 0% y 100%.`;
+    }
+    if (pct + part > 100) {
+      return `${prodName} (${moneda}): Porcentaje (${pct}%) + Participa (${part}%) supera el 100% permitido.`;
+    }
+    if (min > 0 && min > max) {
+      return `${prodName} (${moneda}): el límite mínimo (${min}) no puede superar al límite máximo (${max}).`;
+    }
+    if (meta) {
+      if (meta.maxCap !== null && max > meta.maxCap) {
+        return `Candado jerárquico en ${prodName} (${moneda}): el cupo máximo (${max}) supera el tope de ${meta.capOwner || 'nivel superior'} (${meta.maxCap}).`;
+      }
+      if (meta.pctCap !== null && pct > meta.pctCap) {
+        return `Candado jerárquico en ${prodName} (${moneda}): la comisión (${pct}%) supera el máximo permitido (${meta.pctCap}%).`;
+      }
+      if (meta.partCap !== null && part > meta.partCap) {
+        return `Candado jerárquico en ${prodName} (${moneda}): la participación (${part}%) supera el máximo permitido (${meta.partCap}%).`;
+      }
+      if (meta.sumCap !== null && pct + part > meta.sumCap) {
+        return `Candado jerárquico en ${prodName} (${moneda}): Porcentaje + Participa (${(pct + part).toFixed(2)}%) excede el margen permitido por Superbanca / superior (${meta.sumCap}%).`;
+      }
+    }
+    return null;
+  };
 
   const handleSaveProductCorp = async (prodId: number, moneda: string) => {
     const key = `${corpNodeId}-${prodId}-${moneda}`;
     const vals = rowInputs[key];
     if (!vals) return;
+    const prod = products.find((p) => p.id === prodId);
+    const clientErr = validateRowClientCandado(
+      prod?.name || `Producto #${prodId}`,
+      moneda,
+      vals,
+      rowMetaMap[key]
+    );
+    if (clientErr) {
+      setTopeError(clientErr);
+      setTopeSuccess(null);
+      return;
+    }
+
     setTopeError(null);
     setTopeSuccess(null);
     setTopeSaving(true);
     try {
-      await api.upsertTope({
-        nodo_id: corpNodeId === 'global' ? null : Number(corpNodeId),
-        producto_id: prodId,
-        numero_animal: null,
-        moneda: moneda,
-        porcentaje: Number(vals.porcentaje) || 0,
-        participa: Number(vals.participa) || 0,
-        limite_minimo: Number(vals.limite_minimo) || 0,
-        venta_fraccion: Number(vals.venta_fraccion) || 0,
-        monto_maximo: Number(vals.monto_maximo) || 1000,
-        limite_tiempo: Number(vals.limite_tiempo) || 0,
-        limite_final: Number(vals.limite_final) || 0,
-        limite_terminal: Number(vals.limite_terminal) || 0,
+      const res = await api.batchSaveCorporateRows({
+        ...effectiveHierarchyParams,
+        rows: [
+          {
+            producto_id: prodId,
+            moneda,
+            porcentaje: Number(vals.porcentaje) || 0,
+            participa: Number(vals.participa) || 0,
+            limite_minimo: Number(vals.limite_minimo) || 0,
+            venta_fraccion: Number(vals.venta_fraccion) || 0,
+            monto_maximo: Number(vals.monto_maximo) || 1000,
+            limite_tiempo: Number(vals.limite_tiempo) || 0,
+            limite_final: Number(vals.limite_final) || 0,
+            limite_terminal: Number(vals.limite_terminal) || 0,
+          },
+        ],
       });
-      setTopeSuccess('Configuración guardada correctamente.');
-      await loadTopesAndStatus();
+      const clampNote =
+        res.clamped_count > 0
+          ? ` (${res.clamped_count} regla(s) subordinada(s) ajustada(s) por Candado Jerárquico)`
+          : '';
+      setTopeSuccess(
+        `Regla guardada para ${targetScopeInfo.level}: ${targetScopeInfo.name}.${clampNote}`
+      );
+      await Promise.all([loadTopesAndStatus(), onRefresh()]);
     } catch (err) {
       setTopeError(err instanceof Error ? err.message : 'Error al guardar.');
     } finally {
@@ -201,36 +528,157 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
     }
   };
 
-  const handleApplyQuickConfig = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleBatchSaveDirtyRows = async () => {
+    if (dirtyRowEntries.length === 0) return;
+    for (const entry of dirtyRowEntries) {
+      const prod = products.find((p) => p.id === entry.prodId);
+      const clientErr = validateRowClientCandado(
+        prod?.name || `Producto #${entry.prodId}`,
+        entry.moneda,
+        entry.vals,
+        rowMetaMap[entry.key]
+      );
+      if (clientErr) {
+        setTopeError(clientErr);
+        setTopeSuccess(null);
+        return;
+      }
+    }
+
     setTopeError(null);
     setTopeSuccess(null);
     setTopeSaving(true);
     try {
-      for (const p of products) {
-        if (corpTipoJuegoFilter === 'ANIMAL' && isTripleProduct(p)) continue;
-        if (corpTipoJuegoFilter === 'TRIPLE' && !isTripleProduct(p)) continue;
+      const res = await api.batchSaveCorporateRows({
+        ...effectiveHierarchyParams,
+        rows: dirtyRowEntries.map((entry) => ({
+          producto_id: entry.prodId,
+          moneda: entry.moneda,
+          porcentaje: Number(entry.vals.porcentaje) || 0,
+          participa: Number(entry.vals.participa) || 0,
+          limite_minimo: Number(entry.vals.limite_minimo) || 0,
+          venta_fraccion: Number(entry.vals.venta_fraccion) || 0,
+          monto_maximo: Number(entry.vals.monto_maximo) || 1000,
+          limite_tiempo: Number(entry.vals.limite_tiempo) || 0,
+          limite_final: Number(entry.vals.limite_final) || 0,
+          limite_terminal: Number(entry.vals.limite_terminal) || 0,
+        })),
+      });
+      const clampNote =
+        res.clamped_count > 0
+          ? ` · ${res.clamped_count} subordinado(s) ajustado(s) por candado`
+          : '';
+      setTopeSuccess(
+        `Se guardaron ${res.updated_count} cambio(s) en ${targetScopeInfo.level}: ${targetScopeInfo.name}${clampNote}.`
+      );
+      await Promise.all([loadTopesAndStatus(), onRefresh()]);
+    } catch (err) {
+      setTopeError(err instanceof Error ? err.message : 'Error al guardar los cambios.');
+    } finally {
+      setTopeSaving(false);
+    }
+  };
 
-        const targetMonedas = quickMoneda === 'TODAS' ? ['BOLIVARES', 'DOLARES'] : [quickMoneda];
-        for (const m of targetMonedas) {
-          await api.upsertTope({
-            nodo_id: corpNodeId === 'global' ? null : Number(corpNodeId),
-            producto_id: p.id,
-            numero_animal: null,
-            moneda: m,
-            porcentaje: Number(quickPorcentaje) || 0,
-            participa: Number(quickParticipa) || 0,
-            limite_minimo: Number(quickMin) || 0,
-            venta_fraccion: Number(quickFraccion) || 0,
-            monto_maximo: Number(quickMax) || 500000,
-            limite_tiempo: Number(quickTiempo) || 0,
-            limite_final: Number(quickFinal) || 0,
-            limite_terminal: Number(quickTerminal) || 0,
-          });
+  const handleDiscardDirtyRows = () => {
+    setRowInputs({...savedRowSnapshots});
+    setTopeError(null);
+    setTopeSuccess(null);
+  };
+
+  const handleResetRowToInherited = async (topeId: number) => {
+    setTopeError(null);
+    setTopeSuccess(null);
+    setTopeSaving(true);
+    try {
+      await api.deleteTope(topeId);
+      setTopeSuccess('Regla personalizada eliminada: ahora hereda del nivel superior.');
+      await Promise.all([loadTopesAndStatus(), onRefresh()]);
+    } catch (err) {
+      setTopeError(err instanceof Error ? err.message : 'No se pudo restablecer la regla.');
+    } finally {
+      setTopeSaving(false);
+    }
+  };
+
+  const handleApplyQuickConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pct = Number(quickPorcentaje) || 0;
+    const part = Number(quickParticipa) || 0;
+    const max = Number(quickMax) || 500000;
+    const min = Number(quickMin) || 0;
+
+    if (max <= 0) {
+      setTopeError('El límite máximo debe ser mayor a 0.');
+      return;
+    }
+    if (pct < 0 || pct > 100 || part < 0 || part > 100 || pct + part > 100) {
+      setTopeError(
+        `Margen inválido: Porcentaje (${pct}%) + Participa (${part}%) no puede superar el 100%.`
+      );
+      return;
+    }
+    if (min > 0 && min > max) {
+      setTopeError('El límite mínimo no puede ser mayor al límite máximo.');
+      return;
+    }
+    if (filteredCorpProducts.length === 0) {
+      setTopeError('No hay productos visibles para aplicar la configuración masiva.');
+      return;
+    }
+
+    const targetMonedas = quickMoneda === 'TODAS' ? ['BOLIVARES', 'DOLARES'] : [quickMoneda];
+    for (const p of filteredCorpProducts) {
+      for (const m of targetMonedas) {
+        const key = `${corpNodeId}-${p.id}-${m}`;
+        const clientErr = validateRowClientCandado(
+          p.name,
+          m,
+          {
+            porcentaje: quickPorcentaje,
+            participa: quickParticipa,
+            limite_minimo: quickMin,
+            venta_fraccion: quickFraccion,
+            monto_maximo: quickMax || '500000',
+            limite_tiempo: quickTiempo,
+            limite_final: quickFinal,
+            limite_terminal: quickTerminal,
+          },
+          rowMetaMap[key]
+        );
+        if (clientErr) {
+          setTopeError(clientErr);
+          setTopeSuccess(null);
+          return;
         }
       }
-      setTopeSuccess('Configuración rápida aplicada a todos los productos.');
-      await loadTopesAndStatus();
+    }
+
+    setTopeError(null);
+    setTopeSuccess(null);
+    setTopeSaving(true);
+    try {
+      const res = await api.bulkUpsertCorporateConfig({
+        ...effectiveHierarchyParams,
+        product_ids: filteredCorpProducts.map((p) => p.id),
+        monedas: targetMonedas,
+        porcentaje: pct,
+        participa: part,
+        limite_minimo: min,
+        venta_fraccion: Number(quickFraccion) || 0,
+        monto_maximo: max,
+        limite_tiempo: Number(quickTiempo) || 0,
+        limite_final: Number(quickFinal) || 0,
+        limite_terminal: Number(quickTerminal) || 0,
+        cascade_children: !targetScopeInfo.isLeaf && quickCascadeChildren,
+      });
+      const clampMsg =
+        res.clamped_count > 0
+          ? ` · ${res.clamped_count} regla(s) subordinada(s) ajustada(s) por Candado Jerárquico`
+          : '';
+      setTopeSuccess(
+        `Configuración masiva aplicada a ${targetScopeInfo.level} (${targetScopeInfo.name}): ${res.updated_count} regla(s) actualizada(s)${clampMsg}.`
+      );
+      await Promise.all([loadTopesAndStatus(), onRefresh()]);
     } catch (err) {
       setTopeError(err instanceof Error ? err.message : 'Error al aplicar configuración rápida.');
     } finally {
@@ -411,6 +859,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
     setParentId(defaultParents[0]?.id ?? 0);
     setCommissionPct(targetRole === 'banca' ? '10' : targetRole === 'listero' ? '5' : '15');
     setMaxBetLimit(targetRole === 'banca' ? '20000' : targetRole === 'listero' ? '10000' : '5000');
+    setCreateFiscal(EMPTY_FISCAL_FORM);
     setError(null);
     setShowCreateModal(true);
   };
@@ -428,16 +877,61 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
         password,
         commission_pct: Number(commissionPct),
         max_bet_limit: Number(maxBetLimit),
+        razon_social: createFiscal.razon_social.trim() || null,
+        rif: createFiscal.rif.trim() || null,
+        direccion_fiscal: createFiscal.direccion_fiscal.trim() || null,
+        telefono_contacto: createFiscal.telefono_contacto.trim() || null,
       });
       setShowCreateModal(false);
       setName('');
       setUsername('');
       setPassword('');
+      setCreateFiscal(EMPTY_FISCAL_FORM);
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al crear el nivel.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const openEditModal = (node: HierarchyNode) => {
+    setEditNode(node);
+    setEditName(node.name);
+    setEditCommissionPct(String(node.commission_pct));
+    setEditMaxBetLimit(String(node.max_bet_limit));
+    setEditPassword('');
+    setEditFiscal({
+      razon_social: node.razon_social ?? '',
+      rif: node.rif ?? '',
+      direccion_fiscal: node.direccion_fiscal ?? '',
+      telefono_contacto: node.telefono_contacto ?? '',
+    });
+    setEditError(null);
+  };
+
+  const handleSaveEditNode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editNode) return;
+    setEditError(null);
+    setEditSaving(true);
+    try {
+      await api.updateNode(editNode.id, {
+        name: editName.trim(),
+        commission_pct: Number(editCommissionPct),
+        max_bet_limit: Number(editMaxBetLimit),
+        password: editPassword.trim() ? editPassword : undefined,
+        razon_social: editFiscal.razon_social.trim(),
+        rif: editFiscal.rif.trim(),
+        direccion_fiscal: editFiscal.direccion_fiscal.trim(),
+        telefono_contacto: editFiscal.telefono_contacto.trim(),
+      });
+      setEditNode(null);
+      await onRefresh();
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'No se pudo actualizar la cuenta.');
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -673,6 +1167,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
             <tr>
               <th className="px-4 py-3.5">Código / Nombre</th>
               <th className="px-4 py-3.5">Nivel</th>
+              <th className="px-4 py-3.5">Datos Fiscales</th>
               <th className="px-4 py-3.5">Superior Directo</th>
               <th className="px-4 py-3.5">Usuario</th>
               <th className="px-4 py-3.5 text-right">Comisión</th>
@@ -685,7 +1180,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
           <tbody className="divide-y divide-white/[0.08]">
             {filteredNodes.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-400">
+                <td colSpan={10} className="px-4 py-10 text-center text-sm text-slate-400">
                   <Users className="mx-auto mb-2 h-6 w-6 text-slate-500" />
                   No hay cuentas en este nivel todavía.
                 </td>
@@ -699,6 +1194,28 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                   </td>
                   <td className="px-4 py-3.5 text-xs font-medium text-slate-200">
                     {ROLE_LABELS[node.role]}
+                  </td>
+                  <td className="px-4 py-3.5 text-xs">
+                    {node.razon_social || node.rif || node.telefono_contacto || node.direccion_fiscal ? (
+                      <div className="space-y-0.5 max-w-[210px]">
+                        {node.razon_social && (
+                          <div className="truncate font-medium text-slate-200" title={node.razon_social}>
+                            {node.razon_social}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-x-2 font-mono text-[11px] text-slate-400">
+                          {node.rif && <span>RIF: {node.rif}</span>}
+                          {node.telefono_contacto && <span>{node.telefono_contacto}</span>}
+                        </div>
+                        {node.direccion_fiscal && (
+                          <div className="truncate text-[11px] text-slate-500" title={node.direccion_fiscal}>
+                            {node.direccion_fiscal}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-slate-500">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-3.5 text-xs text-slate-300">
                     {node.parent_name || 'Raíz'}
@@ -754,6 +1271,14 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                             {releasingId === node.id ? 'Liberando...' : 'Liberar Estación'}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(node)}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white whitespace-nowrap"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Editar
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -815,52 +1340,70 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
               </span>
 
               {/* Selector 1: Banca */}
-              <div className="flex items-center gap-1">
-                <span className="text-[11px] font-semibold text-slate-300">Banca:</span>
-                <select
-                  value={bancaFilterId}
-                  onChange={(e) => {
-                    setBancaFilterId(e.target.value);
-                    setListeroFilterId('all');
-                    setAgenciaFilterId('all');
-                  }}
-                  className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1 text-xs text-white focus:border-emerald-400 focus:outline-none"
-                >
-                  <option value="all">Todas (Global / Superbanca)</option>
-                  {bancasOptions.map((b) => (
-                    <option key={b.id} value={String(b.id)}>
-                      {b.name} ({b.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {(canSelectGlobal || currentUser.role === 'banca') && (
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] font-semibold text-slate-300">Banca:</span>
+                  <select
+                    value={currentUser.role === 'banca' ? String(currentUser.id) : bancaFilterId}
+                    disabled={currentUser.role === 'banca'}
+                    onChange={(e) => {
+                      setBancaFilterId(e.target.value);
+                      setListeroFilterId('all');
+                      setAgenciaFilterId('all');
+                      setTopeError(null);
+                      setTopeSuccess(null);
+                    }}
+                    className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1 text-xs text-white focus:border-emerald-400 focus:outline-none disabled:opacity-80"
+                  >
+                    {canSelectGlobal && (
+                      <option value="all">Todas (Global / Superbanca)</option>
+                    )}
+                    {bancasOptions.map((b) => (
+                      <option key={b.id} value={String(b.id)}>
+                        {b.name} ({b.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Selector 2: Listero */}
-              <div className="flex items-center gap-1">
-                <span className="text-[11px] font-semibold text-slate-300">Listero:</span>
-                <select
-                  value={listeroFilterId}
-                  onChange={(e) => {
-                    setListeroFilterId(e.target.value);
-                    setAgenciaFilterId('all');
-                  }}
-                  className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1 text-xs text-white focus:border-emerald-400 focus:outline-none"
-                >
-                  <option value="all">Todos los Listeros</option>
-                  {listerosOptions.map((l) => (
-                    <option key={l.id} value={String(l.id)}>
-                      {l.name} ({l.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {(canSelectGlobal || currentUser.role === 'banca' || currentUser.role === 'listero') && (
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] font-semibold text-slate-300">Listero:</span>
+                  <select
+                    value={currentUser.role === 'listero' ? String(currentUser.id) : listeroFilterId}
+                    disabled={currentUser.role === 'listero'}
+                    onChange={(e) => {
+                      setListeroFilterId(e.target.value);
+                      setAgenciaFilterId('all');
+                      setTopeError(null);
+                      setTopeSuccess(null);
+                    }}
+                    className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1 text-xs text-white focus:border-emerald-400 focus:outline-none disabled:opacity-80"
+                  >
+                    {currentUser.role !== 'listero' && (
+                      <option value="all">Todos los Listeros</option>
+                    )}
+                    {listerosOptions.map((l) => (
+                      <option key={l.id} value={String(l.id)}>
+                        {l.name} ({l.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Selector 3: Agencia */}
               <div className="flex items-center gap-1">
                 <span className="text-[11px] font-semibold text-slate-300">Agencia:</span>
                 <select
                   value={agenciaFilterId}
-                  onChange={(e) => setAgenciaFilterId(e.target.value)}
+                  onChange={(e) => {
+                    setAgenciaFilterId(e.target.value);
+                    setTopeError(null);
+                    setTopeSuccess(null);
+                  }}
                   className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1 text-xs text-white focus:border-emerald-400 focus:outline-none"
                 >
                   <option value="all">Todas las Agencias</option>
@@ -874,13 +1417,30 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
             </div>
           </div>
 
+          {/* Indicador del alcance jerárquico activo */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400/20 bg-emerald-500/[0.06] px-3.5 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-emerald-300">Nivel seleccionado:</span>
+              <span className="font-bold text-white">{targetScopeInfo.level}</span>
+              <span className="text-slate-400">—</span>
+              <span className="text-slate-200">{targetScopeInfo.name}</span>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              {corpNodeId === 'global'
+                ? 'Define el techo máximo de cupos, % comisión y participación para toda la red.'
+                : 'Los valores no personalizados se heredan automáticamente del nivel superior.'}
+            </span>
+          </div>
+
           {/* Configuración Rápida (Quick Configuration Banner) */}
           <form onSubmit={handleApplyQuickConfig} className="rounded-xl border border-white/15 bg-white/[0.03] p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-display text-xs font-bold text-emerald-300 uppercase tracking-wider">
                 Configuración Rápida Masiva
               </span>
-              <span className="text-[11px] text-slate-400">Aplica a todos los productos listados abajo</span>
+              <span className="text-[11px] text-slate-300">
+                Destino: <strong className="text-white">{targetScopeInfo.level} · {targetScopeInfo.name}</strong> ({filteredCorpProducts.length} productos visibles)
+              </span>
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 lg:grid-cols-10">
               <div>
@@ -984,12 +1544,25 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 <button
                   type="submit"
                   disabled={topeSaving}
-                  className="btn-emerald w-full rounded border border-emerald-400/30 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60 whitespace-nowrap"
+                  className="btn-emerald w-full shrink-0 rounded border border-emerald-400/30 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60 whitespace-nowrap"
                 >
-                  Aplicar
+                  {topeSaving ? 'Aplicando...' : 'Aplicar'}
                 </button>
               </div>
             </div>
+            {!targetScopeInfo.isLeaf && (
+              <label className="flex items-center gap-2 pt-1 text-[11px] text-slate-300 select-none cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={quickCascadeChildren}
+                  onChange={(e) => setQuickCascadeChildren(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-white/25 bg-[#0b131b] text-emerald-500 focus:ring-emerald-400"
+                />
+                <span>
+                  Propagar y sobrescribir también en nodos subordinados con configuración propia dentro de esta rama (si se deja desmarcado, solo se actualiza este nivel y se ajustan topes superiores al candado).
+                </span>
+              </label>
+            )}
           </form>
 
           {topeError && (
@@ -1003,9 +1576,9 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
             </div>
           )}
 
-          {/* Filtros de la tabla */}
+          {/* Filtros de la tabla + Botón Guardar Cambios general */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-300">Moneda:</span>
               <select
                 value={corpMonedaFilter}
@@ -1016,7 +1589,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 <option value="BOLIVARES">BOLÍVARES</option>
                 <option value="DOLARES">DÓLARES</option>
               </select>
-              <span className="ml-3 text-xs font-semibold text-slate-300">Tipo Juego:</span>
+              <span className="ml-2 text-xs font-semibold text-slate-300">Tipo Juego:</span>
               <select
                 value={corpTipoJuegoFilter}
                 onChange={(e) => setCorpTipoJuegoFilter(e.target.value)}
@@ -1026,13 +1599,43 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 <option value="ANIMAL">ANIMALITOS</option>
                 <option value="TRIPLE">TRIPLES</option>
               </select>
+              <span className="ml-2 text-xs text-slate-400 tabular-nums">
+                Mostrando {filteredCorpProducts.length} loterías activas
+              </span>
             </div>
-            <div className="text-xs text-slate-400 tabular-nums">
-              Mostrando {products.length} loterías activas
+
+            <div className="flex items-center gap-2">
+              {dirtyRowEntries.length > 0 && (
+                <button
+                  type="button"
+                  disabled={topeSaving}
+                  onClick={handleDiscardDirtyRows}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/[0.1] hover:text-white whitespace-nowrap disabled:opacity-60"
+                >
+                  Descartar
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={topeSaving || dirtyRowEntries.length === 0}
+                onClick={handleBatchSaveDirtyRows}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  dirtyRowEntries.length > 0
+                    ? 'btn-emerald border-emerald-400/40 text-white shadow-sm'
+                    : 'border-white/10 bg-white/[0.04] text-slate-500 cursor-not-allowed'
+                } disabled:opacity-60`}
+              >
+                <Save className="h-3.5 w-3.5" />
+                {topeSaving
+                  ? 'Guardando...'
+                  : dirtyRowEntries.length > 0
+                  ? `Guardar Cambios (${dirtyRowEntries.length})`
+                  : 'Guardar Cambios'}
+              </button>
             </div>
           </div>
 
-          {/* Tabla de Productos Corporativa (Coincidente con la Referencia) */}
+          {/* Tabla de Productos Corporativa */}
           <div className="overflow-x-auto rounded-lg border border-white/10">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-white/10 bg-white/[0.04] text-slate-300">
@@ -1051,133 +1654,237 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
-                {products
-                  .filter((p) => {
-                    if (corpTipoJuegoFilter === 'ANIMAL' && isTripleProduct(p)) return false;
-                    if (corpTipoJuegoFilter === 'TRIPLE' && !isTripleProduct(p)) return false;
-                    return true;
-                  })
-                  .flatMap((p) => {
-                    const isTriple = isTripleProduct(p);
-                    const monedas = corpMonedaFilter === 'TODAS' ? ['BOLIVARES', 'DOLARES'] : [corpMonedaFilter];
-                    return monedas.map((moneda) => {
-                      const key = `${corpNodeId}-${p.id}-${moneda}`;
-                      const vals = rowInputs[key] || {
-                        porcentaje: '18',
-                        participa: '35',
-                        limite_minimo: '',
-                        venta_fraccion: '',
-                        monto_maximo: '500000',
-                        limite_tiempo: '',
-                        limite_final: '',
-                        limite_terminal: '',
-                      };
+                {filteredCorpProducts.flatMap((p) => {
+                  const isTriple = isTripleProduct(p);
+                  const monedas =
+                    corpMonedaFilter === 'TODAS' ? ['BOLIVARES', 'DOLARES'] : [corpMonedaFilter];
+                  return monedas.map((moneda) => {
+                    const key = `${corpNodeId}-${p.id}-${moneda}`;
+                    const vals = rowInputs[key] || {
+                      porcentaje: '18',
+                      participa: '35',
+                      limite_minimo: '',
+                      venta_fraccion: '',
+                      monto_maximo: String(p.max_bet || 500000),
+                      limite_tiempo: '',
+                      limite_final: '',
+                      limite_terminal: '',
+                    };
+                    const meta = rowMetaMap[key];
+                    const dirty = isRowDirty(key);
+                    const pctVal = Number(vals.porcentaje) || 0;
+                    const partVal = Number(vals.participa) || 0;
+                    const maxVal = Number(vals.monto_maximo) || 0;
+                    const hasCandadoIssue =
+                      pctVal + partVal > 100 ||
+                      (meta?.maxCap !== null && meta?.maxCap !== undefined && maxVal > meta.maxCap) ||
+                      (meta?.pctCap !== null && meta?.pctCap !== undefined && pctVal > meta.pctCap) ||
+                      (meta?.partCap !== null && meta?.partCap !== undefined && partVal > meta.partCap) ||
+                      (meta?.sumCap !== null && meta?.sumCap !== undefined && pctVal + partVal > meta.sumCap);
 
-                      return (
-                        <tr key={`${p.id}-${moneda}`} className="hover:bg-white/[0.02]">
-                          <td className="px-3.5 py-3 font-medium text-white">
-                            <div className="flex items-center gap-1.5">
-                              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${isTriple ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/15 text-emerald-300'}`}>
-                                {isTriple ? 'TRIPLE' : 'ANIMAL'}
+                    const inputBorderClass = hasCandadoIssue
+                      ? 'border-rose-400/70'
+                      : dirty
+                      ? 'border-amber-400/70'
+                      : 'border-white/15';
+
+                    return (
+                      <tr
+                        key={`${p.id}-${moneda}`}
+                        className={
+                          hasCandadoIssue
+                            ? 'bg-rose-500/[0.06]'
+                            : dirty
+                            ? 'bg-amber-500/[0.05]'
+                            : 'hover:bg-white/[0.02]'
+                        }
+                      >
+                        <td className="px-3.5 py-3 font-medium text-white">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                isTriple
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-emerald-500/15 text-emerald-300'
+                              }`}
+                            >
+                              {isTriple ? 'TRIPLE' : 'ANIMAL'}
+                            </span>
+                            <span>{p.name}</span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="font-mono text-slate-400">{p.code}</span>
+                            <span className="text-slate-600">·</span>
+                            {dirty ? (
+                              <span className="font-semibold text-amber-300">Sin guardar</span>
+                            ) : meta?.source === 'custom' ? (
+                              <span className="font-semibold text-emerald-300">Personalizado</span>
+                            ) : meta?.source === 'inherited' ? (
+                              <span className="text-sky-300">
+                                Heredado ({meta.inheritedFrom})
                               </span>
-                              <span>{p.name}</span>
-                            </div>
-                            <div className="font-mono text-[11px] text-slate-400">{p.code}</div>
-                          </td>
-                          <td className="px-3.5 py-3 font-semibold text-slate-200">
-                            {moneda === 'BOLIVARES' ? 'BOLÍVARES' : 'DÓLARES'}
-                          </td>
-                          <td className="px-3.5 py-3">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={vals.porcentaje}
-                              onChange={(e) => setRowInputs({...rowInputs, [key]: {...vals, porcentaje: e.target.value}})}
-                              className="w-20 rounded border border-white/15 bg-[#0b131b] px-2 py-1 text-xs text-white"
-                            />
-                          </td>
-                          <td className="px-3.5 py-3">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={vals.participa}
-                              onChange={(e) => setRowInputs({...rowInputs, [key]: {...vals, participa: e.target.value}})}
-                              className="w-20 rounded border border-white/15 bg-[#0b131b] px-2 py-1 text-xs text-white"
-                            />
-                          </td>
-                          <td className="px-3.5 py-3">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={vals.limite_minimo}
-                              onChange={(e) => setRowInputs({...rowInputs, [key]: {...vals, limite_minimo: e.target.value}})}
-                              placeholder="0"
-                              className="w-24 rounded border border-white/15 bg-[#0b131b] px-2 py-1 text-xs text-white"
-                            />
-                          </td>
-                          <td className="px-3.5 py-3">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={vals.venta_fraccion}
-                              onChange={(e) => setRowInputs({...rowInputs, [key]: {...vals, venta_fraccion: e.target.value}})}
-                              placeholder="0"
-                              className="w-24 rounded border border-white/15 bg-[#0b131b] px-2 py-1 text-xs text-white"
-                            />
-                          </td>
-                          <td className="px-3.5 py-3">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={vals.monto_maximo}
-                              onChange={(e) => setRowInputs({...rowInputs, [key]: {...vals, monto_maximo: e.target.value}})}
-                              className="w-28 rounded border border-white/15 bg-[#0b131b] px-2 py-1 font-mono text-xs text-white font-semibold"
-                            />
-                          </td>
-                          <td className="px-3.5 py-3">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={vals.limite_tiempo}
-                              onChange={(e) => setRowInputs({...rowInputs, [key]: {...vals, limite_tiempo: e.target.value}})}
-                              placeholder="0"
-                              className="w-24 rounded border border-white/15 bg-[#0b131b] px-2 py-1 text-xs text-white"
-                            />
-                          </td>
-                          <td className="px-3.5 py-3">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={vals.limite_final}
-                              onChange={(e) => setRowInputs({...rowInputs, [key]: {...vals, limite_final: e.target.value}})}
-                              placeholder="0"
-                              className="w-24 rounded border border-white/15 bg-[#0b131b] px-2 py-1 text-xs text-white"
-                            />
-                          </td>
-                          <td className="px-3.5 py-3">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={vals.limite_terminal}
-                              onChange={(e) => setRowInputs({...rowInputs, [key]: {...vals, limite_terminal: e.target.value}})}
-                              placeholder="0"
-                              className="w-24 rounded border border-white/15 bg-[#0b131b] px-2 py-1 text-xs text-white"
-                            />
-                          </td>
-                          <td className="px-3.5 py-3 text-right">
+                            ) : (
+                              <span className="text-slate-400">Base por defecto</span>
+                            )}
+                            {meta && (meta.maxCap !== null || meta.sumCap !== null) && (
+                              <span className="text-slate-500">
+                                · Tope: {meta.maxCap !== null ? meta.maxCap : '∞'} / Margen ≤{' '}
+                                {meta.sumCap !== null ? `${meta.sumCap}%` : '100%'}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-3 font-semibold text-slate-200">
+                          {moneda === 'BOLIVARES' ? 'BOLÍVARES' : 'DÓLARES'}
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={vals.porcentaje}
+                            onChange={(e) =>
+                              setRowInputs({
+                                ...rowInputs,
+                                [key]: {...vals, porcentaje: e.target.value},
+                              })
+                            }
+                            className={`w-20 rounded border ${inputBorderClass} bg-[#0b131b] px-2 py-1 text-xs text-white`}
+                          />
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={vals.participa}
+                            onChange={(e) =>
+                              setRowInputs({
+                                ...rowInputs,
+                                [key]: {...vals, participa: e.target.value},
+                              })
+                            }
+                            className={`w-20 rounded border ${inputBorderClass} bg-[#0b131b] px-2 py-1 text-xs text-white`}
+                          />
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={vals.limite_minimo}
+                            onChange={(e) =>
+                              setRowInputs({
+                                ...rowInputs,
+                                [key]: {...vals, limite_minimo: e.target.value},
+                              })
+                            }
+                            placeholder="0"
+                            className={`w-24 rounded border ${inputBorderClass} bg-[#0b131b] px-2 py-1 text-xs text-white`}
+                          />
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={vals.venta_fraccion}
+                            onChange={(e) =>
+                              setRowInputs({
+                                ...rowInputs,
+                                [key]: {...vals, venta_fraccion: e.target.value},
+                              })
+                            }
+                            placeholder="0"
+                            className={`w-24 rounded border ${inputBorderClass} bg-[#0b131b] px-2 py-1 text-xs text-white`}
+                          />
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={vals.monto_maximo}
+                            onChange={(e) =>
+                              setRowInputs({
+                                ...rowInputs,
+                                [key]: {...vals, monto_maximo: e.target.value},
+                              })
+                            }
+                            className={`w-28 rounded border ${inputBorderClass} bg-[#0b131b] px-2 py-1 font-mono text-xs text-white font-semibold`}
+                          />
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={vals.limite_tiempo}
+                            onChange={(e) =>
+                              setRowInputs({
+                                ...rowInputs,
+                                [key]: {...vals, limite_tiempo: e.target.value},
+                              })
+                            }
+                            placeholder="0"
+                            className={`w-24 rounded border ${inputBorderClass} bg-[#0b131b] px-2 py-1 text-xs text-white`}
+                          />
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={vals.limite_final}
+                            onChange={(e) =>
+                              setRowInputs({
+                                ...rowInputs,
+                                [key]: {...vals, limite_final: e.target.value},
+                              })
+                            }
+                            placeholder="0"
+                            className={`w-24 rounded border ${inputBorderClass} bg-[#0b131b] px-2 py-1 text-xs text-white`}
+                          />
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={vals.limite_terminal}
+                            onChange={(e) =>
+                              setRowInputs({
+                                ...rowInputs,
+                                [key]: {...vals, limite_terminal: e.target.value},
+                              })
+                            }
+                            placeholder="0"
+                            className={`w-24 rounded border ${inputBorderClass} bg-[#0b131b] px-2 py-1 text-xs text-white`}
+                          />
+                        </td>
+                        <td className="px-3.5 py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
                               disabled={topeSaving}
                               onClick={() => handleSaveProductCorp(p.id, moneda)}
-                              className="btn-emerald inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60"
+                              className={`inline-flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60 ${
+                                dirty
+                                  ? 'border border-amber-400/50 bg-amber-600/80 hover:bg-amber-600'
+                                  : 'btn-emerald'
+                              }`}
                             >
                               Aplicar
                             </button>
-                          </td>
-                        </tr>
-                      );
-                    });
-                  })}
+                            {meta?.source === 'custom' && meta.topeId && corpNodeId !== 'global' && (
+                              <button
+                                type="button"
+                                disabled={topeSaving}
+                                title="Eliminar personalización y heredar del nivel superior"
+                                onClick={() => handleResetRowToInherited(meta.topeId!)}
+                                className="inline-flex shrink-0 items-center rounded border border-white/15 bg-white/[0.05] p-1 text-slate-300 hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  });
+                })}
               </tbody>
             </table>
           </div>
@@ -1455,6 +2162,8 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 </div>
               </div>
 
+              <FiscalDataAccordion value={createFiscal} onChange={setCreateFiscal} />
+
               {error && (
                 <div className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-200">
                   {error}
@@ -1475,6 +2184,116 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                   className="btn-emerald rounded-lg border border-emerald-400/30 px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {submitting ? 'Registrando...' : 'Crear Cuenta'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Node Modal */}
+      {editNode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-xs">
+          <div className="glass-surface my-auto w-full max-w-lg rounded-xl border border-white/15 p-6 text-slate-100 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h3 className="font-display text-lg font-bold text-white">
+                  Editar {ROLE_LABELS[editNode.role]}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {editNode.code} · Usuario:{' '}
+                  <span className="font-mono text-slate-200">{editNode.username}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditNode(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditNode} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300">
+                  Nombre comercial
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 text-sm text-white focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300">Comisión (%)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={0}
+                    max={100}
+                    required
+                    value={editCommissionPct}
+                    onChange={(e) => setEditCommissionPct(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300">
+                    Tope máximo por jugada
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={editMaxBetLimit}
+                    onChange={(e) => setEditMaxBetLimit(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300">
+                  Nueva contraseña (opcional)
+                </label>
+                <input
+                  type="password"
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                  placeholder="Dejar en blanco para mantener la actual"
+                  className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
+                />
+              </div>
+
+              <FiscalDataAccordion value={editFiscal} onChange={setEditFiscal} />
+
+              {editError && (
+                <div className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-200">
+                  {editError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-3 border-t border-white/10 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setEditNode(null)}
+                  className="rounded-lg border border-white/15 bg-white/[0.06] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/[0.12]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSaving}
+                  className="btn-emerald rounded-lg border border-emerald-400/30 px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {editSaving ? 'Guardando...' : 'Guardar Cambios'}
                 </button>
               </div>
             </form>
