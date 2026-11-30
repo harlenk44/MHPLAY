@@ -1,13 +1,16 @@
 import {useCallback, useEffect, useState} from 'react';
 import {BancaLoginScreen} from './components/BancaLoginScreen';
 import {BancaWorkspace} from './components/BancaWorkspace';
+import {MasterAdminWorkspace} from './components/MasterAdminWorkspace';
 import {ThermalReceipt} from './components/ThermalReceipt';
 import {api, SchemaNotMigratedError, setAuthToken} from './lib/api';
-import type {
-  HierarchyNode,
-  LotteryProduct,
-  PrinterSettings,
-  Ticket,
+import {
+  DEFAULT_EFFECTIVE_PERMISSIONS,
+  type EffectivePermissions,
+  type HierarchyNode,
+  type LotteryProduct,
+  type PrinterSettings,
+  type Ticket,
 } from './shared/animalitos';
 
 const DEFAULT_PRINTER: PrinterSettings = {
@@ -24,8 +27,12 @@ const DEFAULT_PRINTER: PrinterSettings = {
 export default function BancaApp() {
   const [booting, setBooting] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [needsMasterSetup, setNeedsMasterSetup] = useState(false);
   const [schemaMissing, setSchemaMissing] = useState(false);
   const [currentUser, setCurrentUser] = useState<HierarchyNode | null>(null);
+  const [permissions, setPermissions] = useState<EffectivePermissions>(
+    DEFAULT_EFFECTIVE_PERMISSIONS
+  );
 
   const [nodes, setNodes] = useState<HierarchyNode[]>([]);
   const [products, setProducts] = useState<LotteryProduct[]>([]);
@@ -39,6 +46,7 @@ export default function BancaApp() {
       .getAuthStatus()
       .then((res) => {
         setNeedsSetup(res.needsSetup);
+        setNeedsMasterSetup(Boolean(res.needsMasterSetup));
         setSchemaMissing(false);
       })
       .catch((err) => {
@@ -54,14 +62,20 @@ export default function BancaApp() {
   }, [checkAuthStatus]);
 
   const loadWorkspaceData = useCallback(async () => {
-    const [hRes, pRes, prRes] = await Promise.all([
+    const [hRes, pRes, prRes, permRes] = await Promise.all([
       api.getHierarchy(),
       api.getProducts(),
       api.getPrinterSettings(),
+      api.getMyPermissions().catch(() => null),
     ]);
     setNodes(hRes.nodes);
     setProducts(pRes.products);
     setPrinterSettings(prRes.settings);
+    if (permRes?.permissions) {
+      setPermissions(permRes.permissions);
+    } else {
+      setPermissions(DEFAULT_EFFECTIVE_PERMISSIONS);
+    }
   }, []);
 
   useEffect(() => {
@@ -72,6 +86,9 @@ export default function BancaApp() {
   const handleAuthenticated = (user: HierarchyNode) => {
     setNeedsSetup(false);
     setSchemaMissing(false);
+    if (user.role === 'ROLE_MASTER_ADMIN') {
+      setNeedsMasterSetup(false);
+    }
     setCurrentUser(user);
   };
 
@@ -83,6 +100,7 @@ export default function BancaApp() {
     }
     setAuthToken(null);
     setCurrentUser(null);
+    setPermissions(DEFAULT_EFFECTIVE_PERMISSIONS);
     setNodes([]);
     setProducts([]);
   };
@@ -111,13 +129,23 @@ export default function BancaApp() {
       {!currentUser ? (
         <BancaLoginScreen
           needsSetup={needsSetup}
+          needsMasterSetup={needsMasterSetup}
           schemaMissing={schemaMissing}
           onRetryStatus={checkAuthStatus}
           onAuthenticated={handleAuthenticated}
         />
+      ) : currentUser.role === 'ROLE_MASTER_ADMIN' ? (
+        <MasterAdminWorkspace
+          currentUser={currentUser}
+          nodes={nodes}
+          products={products}
+          onRefreshWorkspace={loadWorkspaceData}
+          onLogout={handleLogout}
+        />
       ) : (
         <BancaWorkspace
           currentUser={currentUser}
+          permissions={permissions}
           nodes={nodes}
           products={products}
           printerSettings={printerSettings}

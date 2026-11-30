@@ -15,15 +15,17 @@ import {
 interface PremiacionPanelProps {
   products: LotteryProduct[];
   userRole: Role;
+  canPublishOverride?: boolean;
   onDrawPublished: () => Promise<void>;
 }
 
 export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
   products,
   userRole,
+  canPublishOverride = true,
   onDrawPublished,
 }) => {
-  const canPublish = userRole === 'superbanca' || userRole === 'banca';
+  const canPublish = (userRole === 'superbanca' || userRole === 'banca') && canPublishOverride;
   const [draws, setDraws] = useState<DrawResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterDate, setFilterDate] = useState(getLocalTodayISO());

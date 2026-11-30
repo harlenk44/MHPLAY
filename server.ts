@@ -293,6 +293,7 @@ function isValidRoleChild(parentRole: Role, childRole: Role): boolean {
 
 function generateNodeCode(role: Role): string {
   const prefixMap: Record<Role, string> = {
+    ROLE_MASTER_ADMIN: 'MST',
     superbanca: 'SB',
     banca: 'BN',
     listero: 'LS',

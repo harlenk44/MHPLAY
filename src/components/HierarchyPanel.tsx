@@ -11,17 +11,20 @@ import {
   RefreshCw,
   ShieldAlert,
   Trash2,
+  Unlock,
   Users,
   X,
 } from 'lucide-react';
 import {api} from '../lib/api';
 import {
+  DEFAULT_EFFECTIVE_PERMISSIONS,
   ROLE_LABELS,
   formatDrawTime12h,
   getLocalTodayISO,
   isTripleProduct,
   normalizePlayNumber,
   type CuposStatusResponse,
+  type EffectivePermissions,
   type HierarchyNode,
   type LotteryProduct,
   type Role,
@@ -32,10 +35,12 @@ interface HierarchyPanelProps {
   nodes: HierarchyNode[];
   products: LotteryProduct[];
   currentUser: HierarchyNode;
+  permissions?: EffectivePermissions;
   onRefresh: () => Promise<void>;
 }
 
 const NEXT_ROLES_BY_PARENT: Record<Role, Role[]> = {
+  ROLE_MASTER_ADMIN: ['superbanca', 'banca', 'listero', 'agencia'],
   superbanca: ['banca', 'listero', 'agencia'],
   banca: ['listero', 'agencia'],
   listero: ['agencia'],
@@ -46,6 +51,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
   nodes,
   products,
   currentUser,
+  permissions = DEFAULT_EFFECTIVE_PERMISSIONS,
   onRefresh,
 }) => {
   const allowedChildRoles = NEXT_ROLES_BY_PARENT[currentUser.role];
@@ -439,6 +445,37 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
     await onRefresh();
   };
 
+  const [releasingId, setReleasingId] = useState<number | null>(null);
+  const [stationMessage, setStationMessage] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
+
+  const canReleaseStation = (node: HierarchyNode): boolean => {
+    if (node.role !== 'agencia') return false;
+    if (currentUser.role === 'superbanca') return true;
+    if (currentUser.role === 'banca') return belongsToNode(node.id, currentUser.id);
+    if (currentUser.role === 'listero') return node.parent_id === currentUser.id;
+    return false;
+  };
+
+  const handleReleaseStation = async (node: HierarchyNode) => {
+    setStationMessage(null);
+    setReleasingId(node.id);
+    try {
+      const res = await api.releaseStation(node.id);
+      setStationMessage({
+        type: 'ok',
+        text: res.message || `Estación de "${node.name}" liberada. Ya puede vincularse a un nuevo equipo.`,
+      });
+      await onRefresh();
+    } catch (err) {
+      setStationMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'No se pudo liberar la estación.',
+      });
+    } finally {
+      setReleasingId(null);
+    }
+  };
+
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetNode || resetPasswordVal.length < 6) return;
@@ -514,7 +551,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
           </p>
         </div>
 
-        {allowedChildRoles.length > 0 && (
+        {allowedChildRoles.length > 0 && permissions.act_crear_nodos && (
           <div className="flex flex-wrap items-center gap-2.5">
             {allowedChildRoles.map((r) => (
               <button
@@ -616,6 +653,18 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
         </div>
       </div>
 
+      {stationMessage && (
+        <div
+          className={`rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+            stationMessage.type === 'ok'
+              ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+              : 'border-rose-500/35 bg-rose-500/15 text-rose-200'
+          }`}
+        >
+          {stationMessage.text}
+        </div>
+      )}
+
       {/* Table */}
       <div className="glass-surface overflow-x-auto rounded-xl border border-white/10">
         <table className="w-full text-left text-sm">
@@ -627,6 +676,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
               <th className="px-4 py-3.5">Usuario</th>
               <th className="px-4 py-3.5 text-right">Comisión</th>
               <th className="px-4 py-3.5 text-right">Tope Jugada</th>
+              <th className="px-4 py-3.5">Estación / Equipo</th>
               <th className="px-4 py-3.5">Estado</th>
               <th className="px-4 py-3.5 text-right">Acciones</th>
             </tr>
@@ -634,7 +684,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
           <tbody className="divide-y divide-white/[0.08]">
             {filteredNodes.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-400">
+                <td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-400">
                   <Users className="mx-auto mb-2 h-6 w-6 text-slate-500" />
                   No hay cuentas en este nivel todavía.
                 </td>
@@ -659,6 +709,25 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                   <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-200 tabular-nums">
                     Bs. {node.max_bet_limit.toLocaleString('es-VE')}
                   </td>
+                  <td className="px-4 py-3.5 text-xs">
+                    {node.role !== 'agencia' ? (
+                      <span className="text-slate-500">—</span>
+                    ) : node.device_id ? (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="inline-flex w-fit items-center gap-1 rounded-md border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                          <Lock className="h-3 w-3" />
+                          Vinculada
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-400" title={node.device_id}>
+                          ID: {node.device_id.slice(0, 12)}...
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-400">
+                        Libre
+                      </span>
+                    )}
+                  </td>
                   <td className="px-4 py-3.5 text-xs font-semibold">
                     {node.active === 1 ? (
                       <span className="inline-block rounded-md border border-emerald-400/30 bg-emerald-500/20 px-2.5 py-0.5 text-emerald-300">
@@ -673,6 +742,17 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                   <td className="px-4 py-3.5 text-right">
                     {node.id !== currentUser.id && node.role !== 'superbanca' ? (
                       <div className="inline-flex items-center gap-2">
+                        {permissions.act_liberar_estacion && canReleaseStation(node) && node.device_id && (
+                          <button
+                            type="button"
+                            disabled={releasingId === node.id}
+                            onClick={() => handleReleaseStation(node)}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <Unlock className="h-3.5 w-3.5" />
+                            {releasingId === node.id ? 'Liberando...' : 'Liberar Estación'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -684,18 +764,20 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                           <KeyRound className="h-3.5 w-3.5" />
                           Clave
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleActive(node)}
-                          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                            node.active === 1
-                              ? 'border-rose-400/35 bg-white/[0.05] text-slate-200 hover:bg-rose-500/15 hover:text-rose-200'
-                              : 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
-                          }`}
-                        >
-                          <Power className="h-3.5 w-3.5" />
-                          {node.active === 1 ? 'Suspender' : 'Reactivar'}
-                        </button>
+                        {permissions.act_suspender_nodos && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleActive(node)}
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                              node.active === 1
+                                ? 'border-rose-400/35 bg-white/[0.05] text-slate-200 hover:bg-rose-500/15 hover:text-rose-200'
+                                : 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+                            }`}
+                          >
+                            <Power className="h-3.5 w-3.5" />
+                            {node.active === 1 ? 'Suspender' : 'Reactivar'}
+                          </button>
+                        )}
                       </div>
                     ) : (
                       <span className="text-xs text-slate-400">Sesión actual</span>
@@ -709,9 +791,11 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
       </div>
 
       {/* Estructura Corporativa de Productos y Cupos en Cascada */}
-      {currentUser.role !== 'agencia' && (
+      {currentUser.role !== 'agencia' && (permissions.act_config_corporativa || permissions.act_monitor_cupos) && (
         <div className="glass-surface space-y-6 rounded-xl border border-white/10 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
+          {permissions.act_config_corporativa && (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
             <div>
               <div className="flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4 text-emerald-400" />
@@ -1096,9 +1180,12 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
               </tbody>
             </table>
           </div>
+            </>
+          )}
 
           {/* Monitor en vivo de números más jugados hoy en tu rama */}
-          <div className="space-y-3 border-t border-white/10 pt-4">
+          {permissions.act_monitor_cupos && (
+            <div className="space-y-3 border-t border-white/10 pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Activity className="h-4 w-4 text-sky-400" />
@@ -1210,7 +1297,8 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 </table>
               </div>
             )}
-          </div>
+            </div>
+          )}
         </div>
       )}
 

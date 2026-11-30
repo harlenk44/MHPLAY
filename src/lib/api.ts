@@ -3,9 +3,15 @@ import type {
   AnimalitoEntry,
   CuposStatusResponse,
   DrawResult,
+  EffectivePermissions,
   HierarchyNode,
   LotteryProduct,
+  MasterRiskLimit,
+  MasterRiskMonitorResponse,
   PrinterSettings,
+  RbacManageableRole,
+  RbacPermissionKey,
+  RbacPermissionRow,
   Role,
   SalesReportResponse,
   Ticket,
@@ -45,7 +51,7 @@ async function rpc<T>(fnName: string, params?: Record<string, unknown>): Promise
 
 export const api = {
   getAuthStatus: () =>
-    rpc<{needsSetup: boolean; hasEnvPasscode: boolean}>('mhplay_auth_status'),
+    rpc<{needsSetup: boolean; needsMasterSetup?: boolean; hasEnvPasscode: boolean}>('mhplay_auth_status'),
 
   setupSuperbanca: (payload: {
     superbancaName: string;
@@ -60,13 +66,22 @@ export const api = {
       p_seed_starter_network: payload.seedStarterNetwork,
     }),
 
-  login: (username: string, password: string, portal?: 'banca' | 'taquilla', device_id?: string) =>
+  setupMasterAdmin: (payload: {username: string; password: string}) =>
+    rpc<{token: string; user: HierarchyNode}>('mhplay_setup_master_admin', {
+      p_username: payload.username,
+      p_password: payload.password,
+    }),
+
+  login: (username: string, password: string, portal?: 'banca' | 'taquilla' | 'master', device_id?: string) =>
     rpc<{token: string; user: HierarchyNode}>('mhplay_login', {
       p_username: username,
       p_password: password,
       p_portal: portal ?? null,
       p_device_id: device_id ?? null,
     }),
+
+  getMyPermissions: () =>
+    rpc<{role: Role; permissions: EffectivePermissions}>('mhplay_get_my_permissions'),
 
   releaseStation: (agenciaId: number) =>
     rpc<{ok: boolean; message: string}>('mhplay_release_station', {
@@ -288,5 +303,43 @@ export const api = {
       p_auto_print: payload.auto_print,
       p_show_qr: payload.show_qr,
       p_copies: payload.copies,
+    }),
+
+  masterGetRiskMonitor: (params?: {date?: string; product_id?: number; draw_time?: string}) =>
+    rpc<MasterRiskMonitorResponse>('mhplay_master_risk_monitor', {
+      p_date: params?.date || '',
+      p_product_id: params?.product_id || 0,
+      p_draw_time: params?.draw_time || '',
+    }),
+
+  masterGetRiskLimits: () =>
+    rpc<{limits: MasterRiskLimit[]}>('mhplay_master_get_risk_limits'),
+
+  masterUpsertRiskLimits: (payload: {
+    producto_id: number | null;
+    nodo_id: number | null;
+    numeros: string[];
+    monto_maximo: number;
+    activo?: boolean;
+  }) =>
+    rpc<{ok: boolean; updated_count: number}>('mhplay_master_upsert_risk_limits', {
+      p_producto_id: payload.producto_id,
+      p_nodo_id: payload.nodo_id,
+      p_numeros: payload.numeros,
+      p_monto_maximo: payload.monto_maximo,
+      p_activo: payload.activo ?? true,
+    }),
+
+  masterDeleteRiskLimit: (id: number) =>
+    rpc<{ok: boolean}>('mhplay_master_delete_risk_limit', {p_id: id}),
+
+  masterGetRbac: () =>
+    rpc<{permissions: RbacPermissionRow[]}>('mhplay_master_get_rbac'),
+
+  masterSetRbac: (payload: {rol: RbacManageableRole; permiso_key: RbacPermissionKey; habilitado: boolean}) =>
+    rpc<{ok: boolean}>('mhplay_master_set_rbac', {
+      p_rol: payload.rol,
+      p_permiso_key: payload.permiso_key,
+      p_habilitado: payload.habilitado,
     }),
 };

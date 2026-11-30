@@ -11,11 +11,13 @@ import {
 } from 'lucide-react';
 import {api} from '../lib/api';
 import {
+  DEFAULT_EFFECTIVE_PERMISSIONS,
   ROLE_LABELS,
   STATUS_LABELS,
   formatDrawTime12h,
   formatMoney,
   getLocalTodayISO,
+  type EffectivePermissions,
   type HierarchyNode,
   type PrinterSettings,
   type SalesReportResponse,
@@ -34,6 +36,7 @@ type ReportTab =
 
 interface TicketsAndReportsPanelProps {
   mode?: 'banca' | 'taquilla';
+  permissions?: EffectivePermissions;
   printerSettings: PrinterSettings;
   onPrintTicket: (ticket: Ticket) => void;
   refreshSignal: number;
@@ -49,6 +52,7 @@ const STATUS_TEXT_COLOR: Record<TicketStatus, string> = {
 
 export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
   mode = 'banca',
+  permissions = DEFAULT_EFFECTIVE_PERMISSIONS,
   printerSettings,
   onPrintTicket,
   refreshSignal,
@@ -215,7 +219,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
   };
 
   const exportCsv = () => {
-    if (!filteredReport) return;
+    if (!filteredReport || !permissions.rep_exportar_csv) return;
     const headers = [
       'Codigo',
       'Nombre',
@@ -226,11 +230,11 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
       'Premiados',
       'Pagados',
       'Ventas_Brutas',
-      'Comision_Monto',
+      ...(permissions.rep_ver_comisiones ? ['Comision_Monto'] : []),
       'Premios_Generados',
       'Premios_Pagados',
       'Premios_Por_Pagar',
-      'Balance_Neto',
+      ...(permissions.rep_ver_utilidad ? ['Balance_Neto'] : []),
     ];
     const rows = filteredReport.by_node.map((r) => [
       r.code,
@@ -242,11 +246,11 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
       r.tickets_won,
       r.tickets_paid,
       r.gross_sales.toFixed(2),
-      r.commission_amount.toFixed(2),
+      ...(permissions.rep_ver_comisiones ? [r.commission_amount.toFixed(2)] : []),
       r.prizes_generated.toFixed(2),
       r.prizes_paid.toFixed(2),
       r.prizes_unpaid.toFixed(2),
-      r.net_balance.toFixed(2),
+      ...(permissions.rep_ver_utilidad ? [r.net_balance.toFixed(2)] : []),
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], {type: 'text/csv;charset=utf-8'});
@@ -353,7 +357,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
           ))}
         </div>
 
-        {activeTab === 'ventas' && report && (
+        {activeTab === 'ventas' && report && permissions.rep_exportar_csv && (
           <button
             type="button"
             onClick={exportCsv}
@@ -479,13 +483,15 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                 {filteredReport.summary.tickets_sold} tickets vendidos
               </div>
             </div>
-            <div className="kpi-glow rounded-xl border border-white/10 p-4">
-              <div className="text-xs text-slate-300">Comisiones</div>
-              <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
-                {formatMoney(filteredReport.summary.total_commission)}
+            {permissions.rep_ver_comisiones && (
+              <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                <div className="text-xs text-slate-300">Comisiones</div>
+                <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
+                  {formatMoney(filteredReport.summary.total_commission)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-400">Comisión de red</div>
               </div>
-              <div className="mt-1 text-[11px] text-slate-400">Comisión de red</div>
-            </div>
+            )}
             <div className="kpi-glow rounded-xl border border-white/10 p-4">
               <div className="text-xs text-slate-300">Premios Generados</div>
               <div className="mt-1 font-mono text-lg font-bold text-amber-300 tabular-nums">
@@ -513,19 +519,21 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                 {filteredReport.summary.tickets_pending} pendientes de sorteo
               </div>
             </div>
-            <div className="kpi-glow rounded-xl border border-white/10 p-4">
-              <div className="text-xs text-slate-300">Utilidad Neta</div>
-              <div
-                className={`mt-1 font-mono text-lg font-bold tabular-nums ${
-                  filteredReport.summary.net_profit >= 0 ? 'text-emerald-300' : 'text-rose-400'
-                }`}
-              >
-                {formatMoney(filteredReport.summary.net_profit)}
+            {permissions.rep_ver_utilidad && (
+              <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                <div className="text-xs text-slate-300">Utilidad Neta</div>
+                <div
+                  className={`mt-1 font-mono text-lg font-bold tabular-nums ${
+                    filteredReport.summary.net_profit >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                  }`}
+                >
+                  {formatMoney(filteredReport.summary.net_profit)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
+                  {filteredReport.summary.tickets_voided} anulados
+                </div>
               </div>
-              <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                {filteredReport.summary.tickets_voided} anulados
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Breakdown by Hierarchy (Banca / Admin only) */}
@@ -544,15 +552,22 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                       <th className="px-4 py-3.5 text-right">Prem.</th>
                       <th className="px-4 py-3.5 text-right">Pagados</th>
                       <th className="px-4 py-3.5 text-right">Venta Bruta</th>
-                      <th className="px-4 py-3.5 text-right">Comisión</th>
+                      {permissions.rep_ver_comisiones && (
+                        <th className="px-4 py-3.5 text-right">Comisión</th>
+                      )}
                       <th className="px-4 py-3.5 text-right">Premios</th>
-                      <th className="px-4 py-3.5 text-right">Balance Neto</th>
+                      {permissions.rep_ver_utilidad && (
+                        <th className="px-4 py-3.5 text-right">Balance Neto</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.08] font-mono tabular-nums">
                     {filteredReport.by_node.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="px-4 py-8 text-center text-slate-400 font-sans">
+                        <td
+                          colSpan={7 + (permissions.rep_ver_comisiones ? 1 : 0) + (permissions.rep_ver_utilidad ? 1 : 0)}
+                          className="px-4 py-8 text-center text-slate-400 font-sans"
+                        >
                           No hay registros para la jerarquía seleccionada.
                         </td>
                       </tr>
@@ -576,19 +591,23 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                           <td className="px-4 py-3.5 text-right font-semibold text-white">
                             {formatMoney(row.gross_sales)}
                           </td>
-                          <td className="px-4 py-3.5 text-right text-slate-300">
-                            {formatMoney(row.commission_amount)}
-                          </td>
+                          {permissions.rep_ver_comisiones && (
+                            <td className="px-4 py-3.5 text-right text-slate-300">
+                              {formatMoney(row.commission_amount)}
+                            </td>
+                          )}
                           <td className="px-4 py-3.5 text-right text-amber-300">
                             {formatMoney(row.prizes_generated)}
                           </td>
-                          <td
-                            className={`px-4 py-3.5 text-right font-bold ${
-                              row.net_balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
-                            }`}
-                          >
-                            {formatMoney(row.net_balance)}
-                          </td>
+                          {permissions.rep_ver_utilidad && (
+                            <td
+                              className={`px-4 py-3.5 text-right font-bold ${
+                                row.net_balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                              }`}
+                            >
+                              {formatMoney(row.net_balance)}
+                            </td>
+                          )}
                         </tr>
                       ))
                     )}
@@ -732,7 +751,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                           <Printer className="h-3.5 w-3.5" />
                           Imprimir
                         </button>
-                        {t.status === 'premiado' && (
+                        {t.status === 'premiado' && permissions.act_pagar_ticket && (
                           <button
                             type="button"
                             onClick={() => handlePayTicket(t)}
@@ -819,7 +838,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                     <Printer className="h-3.5 w-3.5" />
                     Reimprimir ({printerSettings.paper_width})
                   </button>
-                  {selectedTicket.status === 'premiado' && (
+                  {selectedTicket.status === 'premiado' && permissions.act_pagar_ticket && (
                     <button
                       type="button"
                       onClick={() => handlePayTicket(selectedTicket)}
@@ -829,7 +848,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                       Confirmar Pago de Premio
                     </button>
                   )}
-                  {selectedTicket.status === 'pendiente' && (
+                  {selectedTicket.status === 'pendiente' && permissions.act_anular_ticket && (
                     <button
                       type="button"
                       onClick={() => handleVoidTicket(selectedTicket)}

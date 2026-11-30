@@ -1,4 +1,4 @@
-export type Role = 'superbanca' | 'banca' | 'listero' | 'agencia';
+export type Role = 'ROLE_MASTER_ADMIN' | 'superbanca' | 'banca' | 'listero' | 'agencia';
 
 export type TicketStatus = 'pendiente' | 'premiado' | 'pagado' | 'no_premiado' | 'anulado';
 
@@ -218,7 +218,120 @@ export interface SalesReportResponse {
   by_product: ProductReportRow[];
 }
 
+export type RbacManageableRole = 'superbanca' | 'banca' | 'listero';
+
+export type RbacPermissionKey =
+  | 'mod_jerarquia'
+  | 'mod_premiacion'
+  | 'mod_productos'
+  | 'mod_reportes'
+  | 'act_crear_nodos'
+  | 'act_suspender_nodos'
+  | 'act_liberar_estacion'
+  | 'act_config_corporativa'
+  | 'act_monitor_cupos'
+  | 'act_publicar_resultados'
+  | 'act_gestionar_productos'
+  | 'act_pagar_ticket'
+  | 'act_anular_ticket'
+  | 'rep_exportar_csv'
+  | 'rep_ver_comisiones'
+  | 'rep_ver_utilidad';
+
+export type EffectivePermissions = Record<RbacPermissionKey, boolean>;
+
+export const DEFAULT_EFFECTIVE_PERMISSIONS: EffectivePermissions = {
+  mod_jerarquia: true,
+  mod_premiacion: true,
+  mod_productos: true,
+  mod_reportes: true,
+  act_crear_nodos: true,
+  act_suspender_nodos: true,
+  act_liberar_estacion: true,
+  act_config_corporativa: true,
+  act_monitor_cupos: true,
+  act_publicar_resultados: true,
+  act_gestionar_productos: true,
+  act_pagar_ticket: true,
+  act_anular_ticket: true,
+  rep_exportar_csv: true,
+  rep_ver_comisiones: true,
+  rep_ver_utilidad: true,
+};
+
+export interface RbacCatalogItem {
+  key: RbacPermissionKey;
+  category: 'Módulos' | 'Red y Hardware' | 'Operación y Cupos' | 'Reportes y Campos';
+  label: string;
+  description: string;
+}
+
+export const RBAC_PERMISSION_CATALOG: RbacCatalogItem[] = [
+  {key: 'mod_jerarquia', category: 'Módulos', label: 'Módulo Red Jerárquica', description: 'Ver sección de estructura de red'},
+  {key: 'mod_premiacion', category: 'Módulos', label: 'Módulo Premiación', description: 'Ver historial y pizarra de resultados'},
+  {key: 'mod_productos', category: 'Módulos', label: 'Módulo Productos', description: 'Acceso al catálogo de loterías'},
+  {key: 'mod_reportes', category: 'Módulos', label: 'Módulo Reportes', description: 'Acceso a reportes consolidados y tickets'},
+  {key: 'act_crear_nodos', category: 'Red y Hardware', label: 'Crear Cuentas en Red', description: 'Botones para crear Bancas, Listeros o Agencias'},
+  {key: 'act_suspender_nodos', category: 'Red y Hardware', label: 'Suspender / Reactivar', description: 'Bloquear o reactivar nodos subordinados'},
+  {key: 'act_liberar_estacion', category: 'Red y Hardware', label: 'Liberar Estación (Hardware)', description: 'Desvincular equipo registrado en taquillas'},
+  {key: 'act_config_corporativa', category: 'Operación y Cupos', label: 'Configuración Corporativa y Cupos', description: 'Editar porcentajes, participa y cupos por producto'},
+  {key: 'act_monitor_cupos', category: 'Operación y Cupos', label: 'Monitor de Cupos en Vivo', description: 'Ver barras de consumo y jugadas calientes'},
+  {key: 'act_publicar_resultados', category: 'Operación y Cupos', label: 'Publicar Resultados', description: 'Cargar ganador oficial y liquidar premios'},
+  {key: 'act_gestionar_productos', category: 'Operación y Cupos', label: 'Crear / Editar Productos', description: 'Modificar multiplicadores, horarios y estado'},
+  {key: 'act_pagar_ticket', category: 'Operación y Cupos', label: 'Pagar Tickets Premiados', description: 'Botón Pagar / Confirmar Pago de Premio'},
+  {key: 'act_anular_ticket', category: 'Operación y Cupos', label: 'Anular Tickets', description: 'Botón Anular en tickets pendientes'},
+  {key: 'rep_exportar_csv', category: 'Reportes y Campos', label: 'Exportar CSV', description: 'Botón de descarga de reporte consolidado'},
+  {key: 'rep_ver_comisiones', category: 'Reportes y Campos', label: 'Ver Comisiones', description: 'Tarjeta y columna de comisiones en reportes'},
+  {key: 'rep_ver_utilidad', category: 'Reportes y Campos', label: 'Ver Utilidad / Balance Neto', description: 'Tarjeta de utilidad neta y balance en tabla'},
+];
+
+export interface RbacPermissionRow {
+  id: number;
+  rol: RbacManageableRole;
+  permiso_key: RbacPermissionKey;
+  habilitado: boolean;
+  orden_jerarquia: number;
+  updated_at: string;
+}
+
+export interface MasterRiskMonitorRow {
+  product_id: number;
+  product_name: string;
+  product_code: string;
+  animal_set: AnimalSet;
+  numero_animal: string;
+  nombre_animal: string;
+  plays_count: number;
+  tickets_count: number;
+  total_bet: number;
+  potential_payout: number;
+  global_limit: number | null;
+  saturation_pct: number | null;
+}
+
+export interface MasterRiskMonitorResponse {
+  date: string;
+  total_bet_red: number;
+  total_potential_payout: number;
+  rows: MasterRiskMonitorRow[];
+}
+
+export interface MasterRiskLimit {
+  id: number;
+  producto_id: number | null;
+  producto_nombre: string | null;
+  producto_codigo: string | null;
+  nodo_id: number | null;
+  nodo_nombre: string | null;
+  nodo_rol: Role | null;
+  numero_animal: string;
+  monto_maximo: number;
+  activo: boolean;
+  updated_at: string;
+}
+
 export const ROLE_LABELS: Record<Role, string> = {
+  ROLE_MASTER_ADMIN: 'Máster Global',
   superbanca: 'Superbanca',
   banca: 'Banca',
   listero: 'Listero',

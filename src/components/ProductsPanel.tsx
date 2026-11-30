@@ -14,6 +14,7 @@ import {
 interface ProductsPanelProps {
   products: LotteryProduct[];
   userRole: Role;
+  canManageOverride?: boolean;
   onRefresh: () => Promise<void>;
 }
 
@@ -23,8 +24,15 @@ const TRIPLE_HOURS_3 = '13:00, 16:00, 19:00';
 const TRIPLE_HOURS_ZULIA = '12:45, 16:45, 19:05';
 const HOURS_ON_THE_HOUR = DEFAULT_DRAW_HOURS_ON_HOUR.join(', ');
 
-export const ProductsPanel: React.FC<ProductsPanelProps> = ({products, userRole, onRefresh}) => {
-  const canManage = userRole === 'superbanca' || userRole === 'banca';
+export const ProductsPanel: React.FC<ProductsPanelProps> = ({
+  products,
+  userRole,
+  canManageOverride = true,
+  onRefresh,
+}) => {
+  const canManage =
+    (userRole === 'ROLE_MASTER_ADMIN' || userRole === 'superbanca' || userRole === 'banca') &&
+    canManageOverride;
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
 
   const [showModal, setShowModal] = useState(false);

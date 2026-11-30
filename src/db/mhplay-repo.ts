@@ -211,6 +211,7 @@ export async function getAgencyAncestors(
 
 export async function generateNodeCode(role: Role): Promise<string> {
   const prefixMap: Record<Role, string> = {
+    ROLE_MASTER_ADMIN: 'MST',
     superbanca: 'SB',
     banca: 'BN',
     listero: 'LS',

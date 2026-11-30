@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {
   Award,
   BarChart3,
@@ -9,7 +9,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_EFFECTIVE_PERMISSIONS,
   ROLE_LABELS,
+  type EffectivePermissions,
   type HierarchyNode,
   type LotteryProduct,
   type PrinterSettings,
@@ -31,6 +33,7 @@ const BANCA_VIEW_TITLES: Record<BancaView, string> = {
 
 interface BancaWorkspaceProps {
   currentUser: HierarchyNode;
+  permissions?: EffectivePermissions;
   nodes: HierarchyNode[];
   products: LotteryProduct[];
   printerSettings: PrinterSettings;
@@ -43,6 +46,7 @@ interface BancaWorkspaceProps {
 
 export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
   currentUser,
+  permissions = DEFAULT_EFFECTIVE_PERMISSIONS,
   nodes,
   products,
   printerSettings,
@@ -60,28 +64,36 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
       id: 'jerarquia',
       label: 'Red Jerárquica',
       icon: <Network className="h-4 w-4 shrink-0" />,
-      visible: true,
+      visible: permissions.mod_jerarquia,
     },
     {
       id: 'premiacion',
       label: 'Premiación',
       icon: <Award className="h-4 w-4 shrink-0" />,
-      visible: true,
+      visible: permissions.mod_premiacion,
     },
     {
       id: 'productos',
       label: 'Productos',
       icon: <Grid2x2 className="h-4 w-4 shrink-0" />,
-      visible: currentUser.role === 'superbanca' || currentUser.role === 'banca',
+      visible:
+        permissions.mod_productos &&
+        (currentUser.role === 'superbanca' || currentUser.role === 'banca'),
     },
     {
       id: 'reportes',
       label: 'Reportes y Tickets',
       icon: <BarChart3 className="h-4 w-4 shrink-0" />,
-      visible: true,
+      visible: permissions.mod_reportes,
     },
   ];
   const navItems = allNavItems.filter((item) => item.visible);
+
+  useEffect(() => {
+    if (navItems.length > 0 && !navItems.some((item) => item.id === activeView)) {
+      setActiveView(navItems[0].id);
+    }
+  }, [navItems, activeView]);
 
   const sidebarContent = (
     <div className="flex h-full flex-col border-r border-white/10 bg-[#101821]/90 backdrop-blur-xl text-slate-100">
@@ -194,38 +206,50 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-5 lg:p-7">
-          {activeView === 'jerarquia' && (
-            <HierarchyPanel
-              nodes={nodes}
-              products={products}
-              currentUser={currentUser}
-              onRefresh={onRefreshWorkspace}
-            />
-          )}
+          {navItems.length === 0 ? (
+            <div className="glass-surface rounded-xl border border-amber-400/25 p-8 text-center text-sm text-amber-200">
+              Todos los módulos administrativos han sido restringidos temporalmente para este nivel.
+            </div>
+          ) : (
+            <>
+              {activeView === 'jerarquia' && permissions.mod_jerarquia && (
+                <HierarchyPanel
+                  nodes={nodes}
+                  products={products}
+                  currentUser={currentUser}
+                  permissions={permissions}
+                  onRefresh={onRefreshWorkspace}
+                />
+              )}
 
-          {activeView === 'premiacion' && (
-            <PremiacionPanel
-              products={products}
-              userRole={currentUser.role}
-              onDrawPublished={onBumpRefresh}
-            />
-          )}
+              {activeView === 'premiacion' && permissions.mod_premiacion && (
+                <PremiacionPanel
+                  products={products}
+                  userRole={currentUser.role}
+                  canPublishOverride={permissions.act_publicar_resultados}
+                  onDrawPublished={onBumpRefresh}
+                />
+              )}
 
-          {activeView === 'productos' && (
-            <ProductsPanel
-              products={products}
-              userRole={currentUser.role}
-              onRefresh={onRefreshWorkspace}
-            />
-          )}
+              {activeView === 'productos' && permissions.mod_productos && (
+                <ProductsPanel
+                  products={products}
+                  userRole={currentUser.role}
+                  canManageOverride={permissions.act_gestionar_productos}
+                  onRefresh={onRefreshWorkspace}
+                />
+              )}
 
-          {activeView === 'reportes' && (
-            <TicketsAndReportsPanel
-              mode="banca"
-              printerSettings={printerSettings}
-              onPrintTicket={onPrintTicket}
-              refreshSignal={refreshSignal}
-            />
+              {activeView === 'reportes' && permissions.mod_reportes && (
+                <TicketsAndReportsPanel
+                  mode="banca"
+                  permissions={permissions}
+                  printerSettings={printerSettings}
+                  onPrintTicket={onPrintTicket}
+                  refreshSignal={refreshSignal}
+                />
+              )}
+            </>
           )}
         </main>
       </div>
