@@ -4,11 +4,13 @@ import {TaquillaLoginScreen} from './components/TaquillaLoginScreen';
 import {TaquillaWorkspace} from './components/TaquillaWorkspace';
 import {ThermalReceipt} from './components/ThermalReceipt';
 import {api, setAuthToken} from './lib/api';
-import type {
-  HierarchyNode,
-  LotteryProduct,
-  PrinterSettings,
-  Ticket,
+import {
+  DEFAULT_EFFECTIVE_PERMISSIONS,
+  type EffectivePermissions,
+  type HierarchyNode,
+  type LotteryProduct,
+  type PrinterSettings,
+  type Ticket,
 } from './shared/animalitos';
 
 const DEFAULT_PRINTER: PrinterSettings = {
@@ -24,6 +26,9 @@ const DEFAULT_PRINTER: PrinterSettings = {
 
 export default function TaquillaApp() {
   const [currentUser, setCurrentUser] = useState<HierarchyNode | null>(null);
+  const [permissions, setPermissions] = useState<EffectivePermissions>(
+    DEFAULT_EFFECTIVE_PERMISSIONS
+  );
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [nodes, setNodes] = useState<HierarchyNode[]>([]);
   const [products, setProducts] = useState<LotteryProduct[]>([]);
@@ -32,14 +37,20 @@ export default function TaquillaApp() {
   const [refreshSignal, setRefreshSignal] = useState(0);
 
   const loadWorkspaceData = useCallback(async () => {
-    const [hRes, pRes, prRes] = await Promise.all([
+    const [hRes, pRes, prRes, permRes] = await Promise.all([
       api.getHierarchy(),
       api.getProducts(),
       api.getPrinterSettings(),
+      api.getMyPermissions().catch(() => null),
     ]);
     setNodes(hRes.nodes);
     setProducts(pRes.products);
     setPrinterSettings(prRes.settings);
+    if (permRes?.permissions) {
+      setPermissions(permRes.permissions);
+    } else {
+      setPermissions(DEFAULT_EFFECTIVE_PERMISSIONS);
+    }
   }, []);
 
   useEffect(() => {
@@ -55,6 +66,7 @@ export default function TaquillaApp() {
     }
     setAuthToken(null);
     setCurrentUser(null);
+    setPermissions(DEFAULT_EFFECTIVE_PERMISSIONS);
     setNodes([]);
     setProducts([]);
   };
@@ -80,6 +92,7 @@ export default function TaquillaApp() {
       ) : (
         <TaquillaWorkspace
           currentUser={currentUser}
+          permissions={permissions}
           nodes={nodes}
           products={products}
           printerSettings={printerSettings}

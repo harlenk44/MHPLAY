@@ -1,7 +1,8 @@
 import React, {useState} from 'react';
-import {Building2, Database, Lock, RefreshCw, ShieldCheck, Store, User} from 'lucide-react';
+import {Building2, Database, Download, Lock, RefreshCw, ShieldCheck, User} from 'lucide-react';
 import {api, setAuthToken} from '../lib/api';
 import type {HierarchyNode} from '../shared/animalitos';
+import {InstallTaquillaModal} from './InstallTaquillaModal';
 
 interface BancaLoginScreenProps {
   needsSetup: boolean;
@@ -23,6 +24,7 @@ export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
   const [seedStarterNetwork, setSeedStarterNetwork] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
 
   const handleSetup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,13 +86,14 @@ export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
           <span className="hidden text-xs font-medium text-slate-400 sm:inline">
             Consola Administrativa
           </span>
-          <a
-            href="/taquilla"
+          <button
+            type="button"
+            onClick={() => setInstallModalOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25"
           >
-            <Store className="h-3.5 w-3.5" />
-            Abrir Taquilla POS
-          </a>
+            <Download className="h-3.5 w-3.5" />
+            Descargar Taquilla
+          </button>
         </div>
       </header>
 
@@ -310,6 +313,11 @@ export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
           </section>
         </div>
       </main>
+
+      <InstallTaquillaModal
+        open={installModalOpen}
+        onClose={() => setInstallModalOpen(false)}
+      />
     </div>
   );
 };

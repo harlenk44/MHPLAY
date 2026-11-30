@@ -51,7 +51,9 @@ async function rpc<T>(fnName: string, params?: Record<string, unknown>): Promise
       msg.includes('Could not find the function') ||
       msg.includes('Could not find the table')
     ) {
-      const hint = fnName.includes('game_type')
+      const hint = fnName === 'mhplay_create_ticket' && msg.includes('p_currency')
+        ? 'Falta ejecutar el script SQL 014_mhplay_rbac_vender_dolares.sql en el SQL Editor de tu proyecto Supabase.'
+        : fnName.includes('game_type')
         ? 'Falta ejecutar el script SQL 013_mhplay_tripletas_dynamic_products.sql en el SQL Editor de tu proyecto Supabase.'
         : fnName.includes('corporate')
         ? 'Falta ejecutar el script SQL 010_mhplay_corporate_config_bulk.sql en el SQL Editor de tu proyecto Supabase.'
@@ -394,6 +396,7 @@ export const api = {
 
   createTicket: (payload: {
     agency_id?: number;
+    currency?: string;
     items: {
       product_id: number;
       draw_date: string;
@@ -406,6 +409,7 @@ export const api = {
     rpc<{ticket: Ticket}>('mhplay_create_ticket', {
       p_agency_id: payload.agency_id ?? null,
       p_items: payload.items,
+      ...(payload.currency === '$' ? {p_currency: '$'} : {}),
     }),
 
   verifyTicket: (q: string) =>

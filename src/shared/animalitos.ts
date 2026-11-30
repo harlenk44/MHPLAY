@@ -399,6 +399,7 @@ export type RbacPermissionKey =
   | 'act_gestionar_productos'
   | 'act_pagar_ticket'
   | 'act_anular_ticket'
+  | 'act_vender_dolares'
   | 'rep_exportar_csv'
   | 'rep_ver_comisiones'
   | 'rep_ver_utilidad';
@@ -419,6 +420,7 @@ export const DEFAULT_EFFECTIVE_PERMISSIONS: EffectivePermissions = {
   act_gestionar_productos: true,
   act_pagar_ticket: true,
   act_anular_ticket: true,
+  act_vender_dolares: true,
   rep_exportar_csv: true,
   rep_ver_comisiones: true,
   rep_ver_utilidad: true,
@@ -445,6 +447,7 @@ export const RBAC_PERMISSION_CATALOG: RbacCatalogItem[] = [
   {key: 'act_gestionar_productos', category: 'Operación y Cupos', label: 'Crear / Editar Productos', description: 'Modificar multiplicadores, horarios y estado'},
   {key: 'act_pagar_ticket', category: 'Operación y Cupos', label: 'Pagar Tickets Premiados', description: 'Botón Pagar / Confirmar Pago de Premio'},
   {key: 'act_anular_ticket', category: 'Operación y Cupos', label: 'Anular Tickets', description: 'Botón Anular en tickets pendientes'},
+  {key: 'act_vender_dolares', category: 'Operación y Cupos', label: 'Vender en Dólares ($ USD)', description: 'Permite seleccionar $ USD y emitir tickets en dólares en taquilla'},
   {key: 'rep_exportar_csv', category: 'Reportes y Campos', label: 'Exportar CSV', description: 'Botón de descarga de reporte consolidado'},
   {key: 'rep_ver_comisiones', category: 'Reportes y Campos', label: 'Ver Comisiones', description: 'Tarjeta y columna de comisiones en reportes'},
   {key: 'rep_ver_utilidad', category: 'Reportes y Campos', label: 'Ver Utilidad / Balance Neto', description: 'Tarjeta de utilidad neta y balance en tabla'},

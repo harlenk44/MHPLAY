@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {api} from '../lib/api';
 import {
+  DEFAULT_EFFECTIVE_PERMISSIONS,
   EXTENDED_77_ANIMALITOS,
   STANDARD_38_ANIMALITOS,
   STATUS_LABELS,
@@ -32,6 +33,7 @@ import {
   sortCombinationTokens,
   type AnimalitoEntry,
   type DrawResult,
+  type EffectivePermissions,
   type HierarchyNode,
   type LotteryProduct,
   type PrinterSettings,
@@ -66,6 +68,7 @@ interface DrawOption {
 
 interface TaquillaPOSProps {
   currentUser: HierarchyNode;
+  permissions?: EffectivePermissions;
   nodes: HierarchyNode[];
   products: LotteryProduct[];
   printerSettings: PrinterSettings;
@@ -86,6 +89,7 @@ function getTimePeriod(time24: string): 'M' | 'T' | 'N' {
 
 export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   currentUser,
+  permissions = DEFAULT_EFFECTIVE_PERMISSIONS,
   nodes,
   products,
   printerSettings,
@@ -93,6 +97,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   onTicketSold,
   onOpenResultsTab,
 }) => {
+  const canSellDollars = permissions.act_vender_dolares !== false;
   const activeProducts = useMemo(() => products.filter((p) => p.active === 1), [products]);
   const agencies = useMemo(() => {
     const ags = nodes.filter((n) => n.role === 'agencia' && n.active === 1);
@@ -134,6 +139,13 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const [modalBusy, setModalBusy] = useState(false);
 
   const animalInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!canSellDollars && currencyOverride !== 'Bs.') {
+      setCurrencyOverride('Bs.');
+      setPlays((prev) => prev.map((p) => ({...p, currency: 'Bs.'})));
+    }
+  }, [canSellDollars, currencyOverride]);
 
   useEffect(() => {
     if (currentUser.role === 'agencia') {
@@ -860,11 +872,20 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
 
   const handleSellTicket = useCallback(async () => {
     if (plays.length === 0 || selling) return;
+    if (!canSellDollars && currencyOverride !== 'Bs.') {
+      setFeedback({
+        type: 'error',
+        text: 'La venta en dólares ($ USD) está deshabilitada para tu nivel por el Máster.',
+      });
+      return;
+    }
     setFeedback(null);
     setSelling(true);
     try {
+      const effectiveCurrency = canSellDollars ? currencyOverride : 'Bs.';
       const res = await api.createTicket({
         agency_id: selectedAgencyId,
+        currency: effectiveCurrency,
         items: plays.map((p) => ({
           product_id: p.product_id,
           draw_date: p.draw_date,
@@ -901,7 +922,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     } finally {
       setSelling(false);
     }
-  }, [plays, selling, selectedAgencyId, onTicketSold, printerSettings.auto_print, onPrintTicket]);
+  }, [plays, selling, canSellDollars, currencyOverride, selectedAgencyId, onTicketSold, printerSettings.auto_print, onPrintTicket]);
 
   // F2 Sell & Print, F8 Reprint Last
   useEffect(() => {
@@ -1430,7 +1451,6 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
               ).length;
               const allGroupChecked =
                 group.openKeys.length > 0 && selectedCount === group.openKeys.length;
-              const isGroupCombo = isTripletaProduct(group.product);
 
               return (
                 <div
@@ -1451,7 +1471,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                         {group.product.name}
                       </span>
                       <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums">
-                        · {group.product.payout_multiplier}x · {selectedCount}/{group.openKeys.length}
+                        · {selectedCount}/{group.openKeys.length}
                       </span>
                     </label>
 
@@ -1509,13 +1529,11 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                                 </span>
                               </span>
                             </span>
-                            <span className="ml-2 shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
-                              {opt.closed
-                                ? 'Cerrado'
-                                : isGroupCombo
-                                ? `3x · ${opt.product.payout_multiplier}x`
-                                : `${opt.product.payout_multiplier}x`}
-                            </span>
+                            {opt.closed && (
+                              <span className="ml-2 shrink-0 font-mono text-[11px] text-slate-400">
+                                Cerrado
+                              </span>
+                            )}
                           </label>
                         );
                       })}
@@ -1574,14 +1592,23 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
             <span className="font-display text-sm font-extrabold tracking-wide text-indigo-400">
               TICKET
             </span>
-            <select
-              value={currencyOverride}
-              onChange={(e) => setCurrencyOverride(e.target.value)}
-              className="rounded border border-white/15 bg-[#121521] px-2 py-0.5 text-xs font-bold text-white"
-            >
-              <option value="Bs.">Bs.</option>
-              <option value="$">$ USD</option>
-            </select>
+            {canSellDollars ? (
+              <select
+                value={currencyOverride}
+                onChange={(e) => setCurrencyOverride(e.target.value)}
+                className="rounded border border-white/15 bg-[#121521] px-2 py-0.5 text-xs font-bold text-white"
+              >
+                <option value="Bs.">Bs.</option>
+                <option value="$">$ USD</option>
+              </select>
+            ) : (
+              <span
+                title="Venta en dólares ($ USD) deshabilitada por el Máster"
+                className="rounded border border-white/15 bg-[#121521] px-2 py-0.5 text-xs font-bold text-slate-300"
+              >
+                Bs.
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

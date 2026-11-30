@@ -16,6 +16,12 @@ namespace MHplayTaquilla
         public string username { get; set; }
         public double commission_pct { get; set; }
         public double max_bet_limit { get; set; }
+        public double comision_animalitos { get; set; }
+        public double cupo_animalitos { get; set; }
+        public double comision_triples { get; set; }
+        public double cupo_triples { get; set; }
+        public double comision_tripletas { get; set; }
+        public double cupo_tripletas { get; set; }
         public int active { get; set; }
         public string created_at { get; set; }
     }
@@ -41,12 +47,25 @@ namespace MHplayTaquilla
         public string currency { get; set; }
         public int active { get; set; }
         public int is_default { get; set; }
+        public int? tipo_juego_id { get; set; }
+        public string game_type_code { get; set; }
+        public string game_type_name { get; set; }
+        public int selecciones_por_jugada { get; set; }
+        public bool orden_importa { get; set; }
+        public bool permite_repetidos { get; set; }
+        public string formato_numero { get; set; }
+        public string modo_evaluacion { get; set; }
+        public double comision_base_pct { get; set; }
+        public double cupo_base_max { get; set; }
+        public int? producto_referencia_id { get; set; }
+        public string producto_referencia_nombre { get; set; }
 
         public LotteryProduct()
         {
             animals = new List<AnimalitoEntry>();
             draw_times = new List<string>();
             currency = "Bs.";
+            selecciones_por_jugada = 1;
         }
     }
 
@@ -57,6 +76,9 @@ namespace MHplayTaquilla
         public int product_id { get; set; }
         public string product_name { get; set; }
         public string product_code { get; set; }
+        public string game_type_code { get; set; }
+        public string game_type_name { get; set; }
+        public List<string> selections { get; set; }
         public string draw_date { get; set; }
         public string draw_time { get; set; }
         public string animal_number { get; set; }
@@ -179,6 +201,9 @@ namespace MHplayTaquilla
         public int ProductId { get; set; }
         public string ProductName { get; set; }
         public string ProductCode { get; set; }
+        public string GameTypeCode { get; set; }
+        public string GameTypeName { get; set; }
+        public List<string> Selections { get; set; }
         public string DrawDate { get; set; }
         public string DrawTime { get; set; }
         public string AnimalNumber { get; set; }
@@ -296,10 +321,76 @@ namespace MHplayTaquilla
             return string.Equals(animalSet, "triple_1000", StringComparison.OrdinalIgnoreCase);
         }
 
+        public static bool IsTerminalSet(string animalSet)
+        {
+            return string.Equals(animalSet, "terminal_100", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsTripleProduct(LotteryProduct prod)
+        {
+            if (prod == null) return false;
+            return IsTripleSet(prod.animal_set) ||
+                   string.Equals(prod.game_type_code, "TRIPLES", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(prod.formato_numero, "triple_3d", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsTerminalProduct(LotteryProduct prod)
+        {
+            if (prod == null) return false;
+            return IsTerminalSet(prod.animal_set) ||
+                   string.Equals(prod.game_type_code, "TERMINALES", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(prod.formato_numero, "dos_digitos", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static int GetRequiredSelections(LotteryProduct prod)
+        {
+            if (prod == null) return 1;
+            if (prod.selecciones_por_jugada > 0) return prod.selecciones_por_jugada;
+            return string.Equals(prod.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase) ? 3 : 1;
+        }
+
+        public static bool IsTripletaProduct(LotteryProduct prod)
+        {
+            if (prod == null) return false;
+            return GetRequiredSelections(prod) > 1 ||
+                   string.Equals(prod.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(prod.modo_evaluacion, "conjunto_sorteos_dia", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string GetProductGameTypeCode(LotteryProduct prod)
+        {
+            if (prod == null) return "ANIMALITOS";
+            if (!string.IsNullOrWhiteSpace(prod.game_type_code)) return prod.game_type_code;
+            if (IsTripletaProduct(prod)) return "TRIPLETAS";
+            if (IsTripleProduct(prod)) return "TRIPLES";
+            if (IsTerminalProduct(prod)) return "TERMINALES";
+            return "ANIMALITOS";
+        }
+
+        public static string GetProductGameTypeLabel(LotteryProduct prod)
+        {
+            if (prod == null) return "Animalitos";
+            if (!string.IsNullOrWhiteSpace(prod.game_type_name)) return prod.game_type_name;
+            if (IsTripletaProduct(prod)) return "Tripletas";
+            if (IsTripleProduct(prod)) return "Triples";
+            if (IsTerminalProduct(prod)) return "Terminales";
+            return "Animalitos";
+        }
+
         public static bool IsValidTriple3Digits(string value)
         {
             if (string.IsNullOrEmpty(value) || value.Length != 3) return false;
             for (int i = 0; i < 3; i++)
+            {
+                if (value[i] < '0' || value[i] > '9') return false;
+            }
+            return true;
+        }
+
+        public static bool IsValidTerminal2Digits(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length != 2) return false;
+            for (int i = 0; i < 2; i++)
             {
                 if (value[i] < '0' || value[i] > '9') return false;
             }
@@ -331,9 +422,76 @@ namespace MHplayTaquilla
             return parsed.ToString("000");
         }
 
+        public static string NormalizeTerminalNumber(string raw)
+        {
+            if (raw == null) return "";
+            string trimmed = raw.Trim();
+            if (trimmed.Length == 0 || trimmed.Length > 2) return trimmed;
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                if (trimmed[i] < '0' || trimmed[i] > '9') return trimmed;
+            }
+            int parsed;
+            if (!int.TryParse(trimmed, out parsed) || parsed < 0 || parsed > 99) return trimmed;
+            return parsed.ToString("00");
+        }
+
+        public static string NormalizeTokenByFormat(string raw, string formatoNumero, string animalSet)
+        {
+            if (string.Equals(formatoNumero, "triple_3d", StringComparison.OrdinalIgnoreCase) || IsTripleSet(animalSet))
+            {
+                return NormalizeTripleNumber(raw);
+            }
+            if (string.Equals(formatoNumero, "dos_digitos", StringComparison.OrdinalIgnoreCase) || IsTerminalSet(animalSet))
+            {
+                return NormalizeTerminalNumber(raw);
+            }
+            if (string.Equals(formatoNumero, "libre", StringComparison.OrdinalIgnoreCase))
+            {
+                return (raw ?? "").Trim();
+            }
+            return NormalizeAnimalNumber(raw);
+        }
+
         public static string NormalizePlayNumber(string raw, string animalSet)
         {
-            return IsTripleSet(animalSet) ? NormalizeTripleNumber(raw) : NormalizeAnimalNumber(raw);
+            if (IsTripleSet(animalSet)) return NormalizeTripleNumber(raw);
+            if (IsTerminalSet(animalSet)) return NormalizeTerminalNumber(raw);
+            return NormalizeAnimalNumber(raw);
+        }
+
+        private static bool IsAllDigits(string val)
+        {
+            if (string.IsNullOrEmpty(val)) return false;
+            for (int i = 0; i < val.Length; i++)
+            {
+                if (val[i] < '0' || val[i] > '9') return false;
+            }
+            return true;
+        }
+
+        public static List<string> SortCombinationTokens(List<string> tokens)
+        {
+            var sorted = new List<string>(tokens);
+            sorted.Sort(delegate(string a, string b)
+            {
+                if (a == b) return 0;
+                if (a == "0") return -1;
+                if (b == "0") return 1;
+                if (a == "00") return -1;
+                if (b == "00") return 1;
+                int na = IsAllDigits(a) ? int.Parse(a) : int.MaxValue;
+                int nb = IsAllDigits(b) ? int.Parse(b) : int.MaxValue;
+                if (na != nb) return na.CompareTo(nb);
+                return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+            });
+            return sorted;
+        }
+
+        public static string FormatPlayCombination(List<string> tokens)
+        {
+            if (tokens == null || tokens.Count == 0) return "";
+            return string.Join("-", tokens.ToArray());
         }
 
         public static string StatusLabel(string status)

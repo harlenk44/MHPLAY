@@ -437,6 +437,7 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
               {activeView === 'taquilla' && (
                 <TaquillaPOS
                   currentUser={currentUser}
+                  permissions={permissions}
                   nodes={nodes}
                   products={products}
                   printerSettings={printerSettings}

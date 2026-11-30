@@ -1,10 +1,12 @@
 import React, {useState} from 'react';
 import {LogOut} from 'lucide-react';
-import type {
-  HierarchyNode,
-  LotteryProduct,
-  PrinterSettings,
-  Ticket,
+import {
+  DEFAULT_EFFECTIVE_PERMISSIONS,
+  type EffectivePermissions,
+  type HierarchyNode,
+  type LotteryProduct,
+  type PrinterSettings,
+  type Ticket,
 } from '../shared/animalitos';
 import {PWAInstallButton} from './InstallTaquillaModal';
 import {PremiacionPanel} from './PremiacionPanel';
@@ -16,6 +18,7 @@ type TaquillaTab = 'vender' | 'tickets' | 'resultados' | 'impresora';
 
 interface TaquillaWorkspaceProps {
   currentUser: HierarchyNode;
+  permissions?: EffectivePermissions;
   nodes: HierarchyNode[];
   products: LotteryProduct[];
   printerSettings: PrinterSettings;
@@ -29,6 +32,7 @@ interface TaquillaWorkspaceProps {
 
 export const TaquillaWorkspace: React.FC<TaquillaWorkspaceProps> = ({
   currentUser,
+  permissions = DEFAULT_EFFECTIVE_PERMISSIONS,
   nodes,
   products,
   printerSettings,
@@ -101,6 +105,7 @@ export const TaquillaWorkspace: React.FC<TaquillaWorkspaceProps> = ({
         {activeTab === 'vender' && (
           <TaquillaPOS
             currentUser={currentUser}
+            permissions={permissions}
             nodes={nodes}
             products={products}
             printerSettings={printerSettings}
@@ -114,6 +119,7 @@ export const TaquillaWorkspace: React.FC<TaquillaWorkspaceProps> = ({
           <TicketsAndReportsPanel
             mode="taquilla"
             products={products}
+            permissions={permissions}
             printerSettings={printerSettings}
             onPrintTicket={onPrintTicket}
             refreshSignal={refreshSignal}

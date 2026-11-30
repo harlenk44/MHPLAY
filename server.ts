@@ -9,6 +9,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import type {NextFunction, Request, Response} from 'express';
 import {
+  DEFAULT_EFFECTIVE_PERMISSIONS,
   DEFAULT_LOTTERY_PRODUCTS,
   EXTENDED_77_ANIMALITOS,
   STANDARD_38_ANIMALITOS,
@@ -608,6 +609,13 @@ app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
   res.json({user: req.userNode});
 });
 
+app.get('/api/auth/permissions', requireAuth, (req: AuthedRequest, res) => {
+  res.json({
+    role: req.userNode!.role,
+    permissions: DEFAULT_EFFECTIVE_PERMISSIONS,
+  });
+});
+
 // ---- Hierarchy Management (Superbanca -> Banca -> Listero -> Agencia) ----
 app.get('/api/hierarchy', requireAuth, (req: AuthedRequest, res) => {
   const user = req.userNode!;
@@ -1155,7 +1163,13 @@ app.post('/api/tickets', requireAuth, (req: AuthedRequest, res) => {
 
   const {listeroId, bancaId} = getAgencyAncestors(agencyNode.id);
   const {serial, verificationCode} = generateTicketSerial();
-  const ticketCurrency = validatedPlays[0]?.currency ?? 'Bs.';
+  const reqCurrency = String(req.body?.currency ?? '').trim().toUpperCase();
+  const ticketCurrency =
+    reqCurrency === '$' || reqCurrency === 'USD'
+      ? '$'
+      : reqCurrency === 'BS.' || reqCurrency === 'BS'
+      ? 'Bs.'
+      : validatedPlays[0]?.currency ?? 'Bs.';
 
   const sellTx = db.transaction(() => {
     const ticketRes = db

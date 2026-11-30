@@ -19,6 +19,26 @@ namespace MHplayTaquilla
             public bool Closed { get; set; }
         }
 
+        private class ProductFilterItem
+        {
+            public int Id { get; set; }
+            public string Name { get; set; }
+            public override string ToString()
+            {
+                return Name ?? "";
+            }
+        }
+
+        private class GroupUiRef
+        {
+            public int ProductId;
+            public CheckBox HeaderChk;
+            public Label CountLbl;
+            public Button TodoBtn;
+            public List<string> OpenKeys;
+            public List<CheckBox> RowChecks;
+        }
+
         private readonly ApiClient _api;
         private readonly HierarchyNode _user;
         private readonly LocalConfig _config;
@@ -28,9 +48,13 @@ namespace MHplayTaquilla
         private List<TopeJugada> _topes = new List<TopeJugada>();
         private List<DrawOption> _allDrawOptions = new List<DrawOption>();
         private readonly HashSet<string> _selectedDrawKeys = new HashSet<string>();
+        private readonly Dictionary<int, bool> _collapsedProductIds = new Dictionary<int, bool>();
+        private readonly Dictionary<int, GroupUiRef> _groupRefs = new Dictionary<int, GroupUiRef>();
+        private readonly List<string> _comboSlots = new List<string>();
         private ServerPrinterSettings _printerSettings = new ServerPrinterSettings();
         private readonly List<DraftPlay> _plays = new List<DraftPlay>();
         private Ticket _lastSoldTicket;
+        private bool _canSellDollars = true;
 
         // Top nav
         private Button _btnTabVender;
@@ -58,10 +82,17 @@ namespace MHplayTaquilla
         private CheckBox _chkPeriodT;
         private CheckBox _chkPeriodN;
         private Button _btnModeAnimalitos;
-        private Button _btnModeLoterias;
+        private Button _btnModeTriples;
         private Button _btnModeTripleta;
+        private Button _btnModeOtros;
         private ComboBox _cmbFilterLottery;
         private DateTimePicker _dtpPosDate;
+        private Panel _panelComboBuilder;
+        private Label _lblComboTitle;
+        private Button _btnComboClear;
+        private TableLayoutPanel _tblComboSlots;
+        private Label _lblComboStats;
+        private Button _btnAddCombo;
         private Panel _drawsScrollHost;
         private readonly Dictionary<string, CheckBox> _drawCheckboxes = new Dictionary<string, CheckBox>();
         private bool _suppressDrawEvents;
@@ -161,9 +192,10 @@ namespace MHplayTaquilla
             };
             topBar.Controls.Add(lblBrand);
 
+            double displayCupo = _user.cupo_animalitos > 0 ? _user.cupo_animalitos : _user.max_bet_limit;
             Label lblAgency = new Label
             {
-                Text = _user.name + " · Tope: " + FormatHelpers.FormatMoney(_user.max_bet_limit, "Bs."),
+                Text = _user.name + " · Tope: " + FormatHelpers.FormatMoney(displayCupo, "Bs."),
                 Location = new Point(62, 32),
                 AutoSize = true,
                 Font = Theme.FontSmall,
@@ -451,6 +483,7 @@ namespace MHplayTaquilla
                 BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Consolas", 13f, FontStyle.Bold)
             };
+            _txtAmount.TextChanged += delegate { UpdateComboBuilderUi(); };
             _txtAmount.KeyDown += delegate(object s, KeyEventArgs ke)
             {
                 if (ke.KeyCode == Keys.Enter)
@@ -476,11 +509,11 @@ namespace MHplayTaquilla
             btnPlus.Click += delegate { SubmitQuickEntry(); };
             entryTbl.Controls.Add(btnPlus, 4, 0);
 
-            // Filter Strip (Todos, Animalitos/Loterias/Tripleta, M/T/N, Fecha)
+            // Filter Strip (Todos + Animalitos/Triples/Tripleta/Otros + M/T/N + Fecha + Loteria)
             Panel filterStrip = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 80,
+                Height = 108,
                 BackColor = Color.FromArgb(37, 41, 64),
                 Padding = new Padding(8, 6, 8, 6)
             };
@@ -493,7 +526,7 @@ namespace MHplayTaquilla
             _chkAllDraws = new CheckBox
             {
                 Text = "Todos",
-                Location = new Point(2, 6),
+                Location = new Point(0, 6),
                 AutoSize = true,
                 ForeColor = Color.White,
                 Font = Theme.FontSmall
@@ -501,20 +534,39 @@ namespace MHplayTaquilla
             _chkAllDraws.CheckedChanged += delegate { if (!_suppressDrawEvents) ToggleAllDrawsFromCheckbox(); };
             filterRow1.Controls.Add(_chkAllDraws);
 
+            FlowLayoutPanel modeFlow = new FlowLayoutPanel
+            {
+                Location = new Point(66, 2),
+                Height = 30,
+                Width = 270,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            filterRow1.Controls.Add(modeFlow);
+
             _btnModeAnimalitos = CreateModePill("Animalitos", 76, true);
-            _btnModeLoterias = CreateModePill("Loterias", 162, false);
-            _btnModeTripleta = CreateModePill("Tripleta", 242, false);
+            _btnModeTriples = CreateModePill("Triples", 60, false);
+            _btnModeTripleta = CreateModePill("Tripleta", 64, false);
+            _btnModeOtros = CreateModePill("Otros", 52, false);
+            _btnModeOtros.Visible = false;
 
             _btnModeAnimalitos.Click += delegate { SetCenterMode("animalitos"); };
-            _btnModeLoterias.Click += delegate { SetCenterMode("loterias"); };
+            _btnModeTriples.Click += delegate { SetCenterMode("triples"); };
             _btnModeTripleta.Click += delegate { SetCenterMode("tripleta"); };
+            _btnModeOtros.Click += delegate { SetCenterMode("otros"); };
 
-            filterRow1.Controls.Add(_btnModeAnimalitos);
-            filterRow1.Controls.Add(_btnModeLoterias);
-            filterRow1.Controls.Add(_btnModeTripleta);
+            modeFlow.Controls.Add(_btnModeAnimalitos);
+            modeFlow.Controls.Add(_btnModeTriples);
+            modeFlow.Controls.Add(_btnModeTripleta);
+            modeFlow.Controls.Add(_btnModeOtros);
 
-            Panel filterRow2 = new Panel { Dock = DockStyle.Bottom, Height = 32, BackColor = Color.Transparent };
+            Panel filterRow2 = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Color.Transparent };
             filterStrip.Controls.Add(filterRow2);
+            filterRow2.BringToFront();
 
             _chkPeriodM = new CheckBox { Text = "M", Location = new Point(2, 6), AutoSize = true, ForeColor = Color.White, Font = Theme.FontSmall };
             _chkPeriodT = new CheckBox { Text = "T", Location = new Point(44, 6), AutoSize = true, ForeColor = Color.White, Font = Theme.FontSmall };
@@ -528,29 +580,129 @@ namespace MHplayTaquilla
             filterRow2.Controls.Add(_chkPeriodT);
             filterRow2.Controls.Add(_chkPeriodN);
 
-            _cmbFilterLottery = new ComboBox
-            {
-                Location = new Point(126, 4),
-                Width = 104,
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(23, 26, 43),
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 8.5f),
-                Visible = false
-            };
-            _cmbFilterLottery.SelectedIndexChanged += delegate { RenderDrawChecklist(); };
-            filterRow2.Controls.Add(_cmbFilterLottery);
-
             _dtpPosDate = new DateTimePicker
             {
                 Dock = DockStyle.Right,
-                Width = 108,
+                Width = 112,
                 Format = DateTimePickerFormat.Custom,
                 CustomFormat = "yyyy-MM-dd",
                 Font = new Font("Consolas", 9f)
             };
             _dtpPosDate.ValueChanged += async delegate { await ReloadPosDrawsAsync(); };
             filterRow2.Controls.Add(_dtpPosDate);
+
+            Panel filterRow3 = new Panel { Dock = DockStyle.Top, Height = 32, BackColor = Color.Transparent, Padding = new Padding(0, 4, 0, 0) };
+            filterStrip.Controls.Add(filterRow3);
+            filterRow3.BringToFront();
+
+            Label lblLotFilter = new Label
+            {
+                Text = "Lotería:",
+                Dock = DockStyle.Left,
+                Width = 58,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Theme.TextSecondary,
+                Font = Theme.FontSmall
+            };
+            filterRow3.Controls.Add(lblLotFilter);
+
+            _cmbFilterLottery = new ComboBox
+            {
+                Dock = DockStyle.Fill,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Color.FromArgb(23, 26, 43),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f)
+            };
+            _cmbFilterLottery.SelectedIndexChanged += delegate
+            {
+                if (!_suppressDrawEvents) RenderDrawChecklist();
+            };
+            filterRow3.Controls.Add(_cmbFilterLottery);
+            _cmbFilterLottery.BringToFront();
+
+            // Tripleta / Multi-selection Builder Panel (docked below filterStrip)
+            _panelComboBuilder = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 142,
+                BackColor = Color.FromArgb(23, 28, 46),
+                Padding = new Padding(8, 6, 8, 6),
+                Visible = false
+            };
+            centerCard.Controls.Add(_panelComboBuilder);
+            _panelComboBuilder.BringToFront();
+
+            Panel comboTopRow = new Panel { Dock = DockStyle.Top, Height = 24, BackColor = Color.Transparent };
+            _panelComboBuilder.Controls.Add(comboTopRow);
+
+            _lblComboTitle = new Label
+            {
+                Text = "Armar Tripleta (0/3)",
+                Location = new Point(0, 3),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                ForeColor = Theme.AmberText
+            };
+            comboTopRow.Controls.Add(_lblComboTitle);
+
+            _btnComboClear = new Button
+            {
+                Text = "Limpiar",
+                Dock = DockStyle.Right,
+                Width = 68,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.Transparent,
+                ForeColor = Theme.RoseText,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Visible = false
+            };
+            _btnComboClear.FlatAppearance.BorderSize = 0;
+            _btnComboClear.Click += delegate
+            {
+                _comboSlots.Clear();
+                UpdateComboBuilderUi();
+                RenderAnimalBoard();
+            };
+            comboTopRow.Controls.Add(_btnComboClear);
+
+            _tblComboSlots = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 46,
+                ColumnCount = 3,
+                RowCount = 1,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0, 4, 0, 4)
+            };
+            _tblComboSlots.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            _panelComboBuilder.Controls.Add(_tblComboSlots);
+            _tblComboSlots.BringToFront();
+
+            _lblComboStats = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 20,
+                Font = new Font("Segoe UI", 8f),
+                ForeColor = Theme.TextSecondary,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Text = ""
+            };
+            _panelComboBuilder.Controls.Add(_lblComboStats);
+            _lblComboStats.BringToFront();
+
+            _btnAddCombo = Theme.CreatePrimaryButton("Agregar Tripleta al Ticket", 32);
+            _btnAddCombo.Dock = DockStyle.Bottom;
+            _btnAddCombo.Enabled = false;
+            _btnAddCombo.Click += delegate
+            {
+                if (AddComboPlays(new List<string>(_comboSlots), null))
+                {
+                    _txtQuickNumber.Focus();
+                }
+            };
+            _panelComboBuilder.Controls.Add(_btnAddCombo);
 
             // Bottom 4 Action Buttons: RESULTADOS | ANULA | PAGAR | TRAER
             TableLayoutPanel bottomBar = new TableLayoutPanel
@@ -574,30 +726,30 @@ namespace MHplayTaquilla
             AddCenterBottomBtn(bottomBar, 2, "PAGAR", Color.FromArgb(44, 51, 77), delegate { OpenVerifyPayDialog(); });
             AddCenterBottomBtn(bottomBar, 3, "TRAER", Theme.BlueAction, delegate { OpenBringTicketDialog(); });
 
-            // Scrollable Checklist of Draws (Lottery + Time)
+            // Scrollable Checklist of Draws (Grouped sequentially by Product)
             _drawsScrollHost = new Panel
             {
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
                 BackColor = Color.FromArgb(30, 34, 53),
-                Padding = new Padding(10, 6, 10, 6)
+                Padding = new Padding(8, 6, 8, 6)
             };
             centerCard.Controls.Add(_drawsScrollHost);
             _drawsScrollHost.BringToFront();
         }
 
-        private Button CreateModePill(string text, int x, bool active)
+        private Button CreateModePill(string text, int width, bool active)
         {
             Button b = new Button
             {
                 Text = text,
-                Location = new Point(x, 6),
-                Height = 26,
-                Width = 82,
+                Margin = new Padding(0, 2, 4, 0),
+                Height = 25,
+                Width = width,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = active ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64),
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             b.FlatAppearance.BorderColor = Theme.IndigoAccent;
@@ -1116,6 +1268,46 @@ namespace MHplayTaquilla
         // =====================================================================
         // DATA LOADING & UNIFIED DRAWS LOGIC
         // =====================================================================
+        private bool ProductMatchesMode(LotteryProduct p, string mode)
+        {
+            if (p == null) return false;
+            if (mode == "tripleta") return FormatHelpers.IsTripletaProduct(p);
+            if (mode == "triples") return FormatHelpers.IsTripleProduct(p) && !FormatHelpers.IsTripletaProduct(p);
+            if (mode == "animalitos")
+            {
+                return !FormatHelpers.IsTripletaProduct(p) &&
+                       !FormatHelpers.IsTripleProduct(p) &&
+                       !FormatHelpers.IsTerminalProduct(p) &&
+                       string.Equals(FormatHelpers.GetProductGameTypeCode(p), "ANIMALITOS", StringComparison.OrdinalIgnoreCase);
+            }
+            return !FormatHelpers.IsTripletaProduct(p) &&
+                   !FormatHelpers.IsTripleProduct(p) &&
+                   (FormatHelpers.IsTerminalProduct(p) ||
+                    !string.Equals(FormatHelpers.GetProductGameTypeCode(p), "ANIMALITOS", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private void PopulateProductFilterCombo()
+        {
+            _suppressDrawEvents = true;
+            _cmbFilterLottery.Items.Clear();
+            _cmbFilterLottery.Items.Add(new ProductFilterItem { Id = 0, Name = "Todas las loterías" });
+
+            var modeProds = _products.FindAll(delegate(LotteryProduct p) { return ProductMatchesMode(p, _centerMode); });
+            modeProds.Sort(delegate(LotteryProduct a, LotteryProduct b)
+            {
+                return string.Compare(a.name ?? "", b.name ?? "", CultureInfo.GetCultureInfo("es-ES"), CompareOptions.IgnoreCase);
+            });
+            foreach (LotteryProduct p in modeProds)
+            {
+                _cmbFilterLottery.Items.Add(new ProductFilterItem { Id = p.id, Name = p.name });
+            }
+            if (_cmbFilterLottery.Items.Count > 0)
+            {
+                _cmbFilterLottery.SelectedIndex = 0;
+            }
+            _suppressDrawEvents = false;
+        }
+
         private async Task LoadInitialDataAsync()
         {
             try
@@ -1124,17 +1316,25 @@ namespace MHplayTaquilla
                 _products = allProds.FindAll(delegate(LotteryProduct p) { return p.active == 1; });
                 _topes = await _api.GetTopesAsync();
                 _printerSettings = await _api.GetPrinterSettingsAsync();
+                try
+                {
+                    Dictionary<string, bool> perms = await _api.GetMyPermissionsAsync();
+                    bool allowUsd;
+                    _canSellDollars = !(perms != null && perms.TryGetValue("act_vender_dolares", out allowUsd) && !allowUsd);
+                }
+                catch
+                {
+                    _canSellDollars = true;
+                }
+                ApplyCurrencyPermission();
                 ApplyPrinterSettingsToForm();
 
-                _cmbFilterLottery.Items.Clear();
-                _cmbFilterLottery.Items.Add("0|Todas las loterias");
-                foreach (LotteryProduct p in _products)
-                {
-                    _cmbFilterLottery.Items.Add(p.id + "|" + p.name);
-                }
-                if (_cmbFilterLottery.Items.Count > 0) _cmbFilterLottery.SelectedIndex = 0;
+                bool hasOthers = _products.Exists(delegate(LotteryProduct p) { return ProductMatchesMode(p, "otros"); });
+                _btnModeOtros.Visible = hasOthers;
 
+                PopulateProductFilterCombo();
                 await ReloadPosDrawsAsync();
+                UpdateComboBuilderUi();
                 RenderAnimalBoard();
                 RefreshSlipGrid();
             }
@@ -1142,6 +1342,25 @@ namespace MHplayTaquilla
             {
                 _lblPosFeedback.ForeColor = Theme.RoseText;
                 _lblPosFeedback.Text = "Error cargando datos: " + ex.Message;
+            }
+        }
+
+        private void ApplyCurrencyPermission()
+        {
+            if (_cmbCurrency == null) return;
+            string current = (_cmbCurrency.SelectedItem != null) ? _cmbCurrency.SelectedItem.ToString() : "Bs.";
+            _cmbCurrency.Items.Clear();
+            _cmbCurrency.Items.Add("Bs.");
+            if (_canSellDollars)
+            {
+                _cmbCurrency.Items.Add("$");
+                _cmbCurrency.Enabled = true;
+                _cmbCurrency.SelectedIndex = (current == "$") ? 1 : 0;
+            }
+            else
+            {
+                _cmbCurrency.SelectedIndex = 0;
+                _cmbCurrency.Enabled = false;
             }
         }
 
@@ -1171,6 +1390,7 @@ namespace MHplayTaquilla
             }
             RebuildDrawOptionsList();
             RenderDrawChecklist();
+            UpdateComboBuilderUi();
         }
 
         private void RebuildDrawOptionsList()
@@ -1195,6 +1415,8 @@ namespace MHplayTaquilla
                     string[] parts = t.Split(':');
                     if (parts.Length > 0) int.TryParse(parts[0], out h);
                     string period = h < 12 ? "M" : (h < 18 ? "T" : "N");
+                    bool refClosed = prod.producto_referencia_id.HasValue &&
+                                     closedKeys.Contains(prod.producto_referencia_id.Value + "__" + t);
 
                     _allDrawOptions.Add(new DrawOption
                     {
@@ -1202,22 +1424,27 @@ namespace MHplayTaquilla
                         Product = prod,
                         DrawTime = t,
                         Period = period,
-                        Closed = closedKeys.Contains(key)
+                        Closed = closedKeys.Contains(key) || refClosed
                     });
                 }
             }
 
+            // Group sequentially by product name ASC, then draw time ASC
+            CultureInfo esInfo = CultureInfo.GetCultureInfo("es-ES");
             _allDrawOptions.Sort(delegate(DrawOption a, DrawOption b)
             {
-                int cmp = string.CompareOrdinal(a.DrawTime, b.DrawTime);
-                return cmp != 0 ? cmp : a.Product.id.CompareTo(b.Product.id);
+                int nameCmp = string.Compare(a.Product.name ?? "", b.Product.name ?? "", esInfo, CompareOptions.IgnoreCase);
+                if (nameCmp != 0) return nameCmp;
+                int idCmp = a.Product.id.CompareTo(b.Product.id);
+                if (idCmp != 0) return idCmp;
+                return string.CompareOrdinal(a.DrawTime, b.DrawTime);
             });
 
-            // Keep existing open selections or auto-select first open draw
+            // Keep existing open selections or auto-select first open draw in active mode
             var validSelected = new HashSet<string>();
             foreach (DrawOption opt in _allDrawOptions)
             {
-                if (!opt.Closed && _selectedDrawKeys.Contains(opt.Key))
+                if (!opt.Closed && _selectedDrawKeys.Contains(opt.Key) && ProductMatchesMode(opt.Product, _centerMode))
                 {
                     validSelected.Add(opt.Key);
                 }
@@ -1231,7 +1458,7 @@ namespace MHplayTaquilla
             {
                 foreach (DrawOption opt in _allDrawOptions)
                 {
-                    if (!opt.Closed)
+                    if (!opt.Closed && ProductMatchesMode(opt.Product, _centerMode))
                     {
                         _selectedDrawKeys.Add(opt.Key);
                         break;
@@ -1244,14 +1471,105 @@ namespace MHplayTaquilla
         {
             _centerMode = mode;
             _btnModeAnimalitos.BackColor = (mode == "animalitos") ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64);
-            _btnModeLoterias.BackColor = (mode == "loterias") ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64);
-            _btnModeTripleta.BackColor = (mode == "tripleta") ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64);
-            _cmbFilterLottery.Visible = (mode == "loterias");
-            if (mode != "loterias" && _cmbFilterLottery.Items.Count > 0)
+            _btnModeTriples.BackColor = (mode == "triples") ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64);
+            _btnModeTripleta.BackColor = (mode == "tripleta") ? Color.FromArgb(217, 119, 6) : Color.FromArgb(37, 41, 64);
+            _btnModeOtros.BackColor = (mode == "otros") ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64);
+
+            if (mode != "tripleta")
             {
-                _cmbFilterLottery.SelectedIndex = 0;
+                _comboSlots.Clear();
             }
+
+            _suppressDrawEvents = true;
+            _chkPeriodM.Checked = false;
+            _chkPeriodT.Checked = false;
+            _chkPeriodN.Checked = false;
+            _suppressDrawEvents = false;
+
+            PopulateProductFilterCombo();
+
+            // Ensure at least first open draw in the selected mode is checked
+            bool hasSelectedInMode = false;
+            var kept = new HashSet<string>();
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (!opt.Closed && ProductMatchesMode(opt.Product, mode) && _selectedDrawKeys.Contains(opt.Key))
+                {
+                    kept.Add(opt.Key);
+                    hasSelectedInMode = true;
+                }
+            }
+            _selectedDrawKeys.Clear();
+            if (hasSelectedInMode)
+            {
+                foreach (string k in kept) _selectedDrawKeys.Add(k);
+            }
+            else
+            {
+                foreach (DrawOption opt in _allDrawOptions)
+                {
+                    if (!opt.Closed && ProductMatchesMode(opt.Product, mode))
+                    {
+                        _selectedDrawKeys.Add(opt.Key);
+                        break;
+                    }
+                }
+            }
+
             RenderDrawChecklist();
+            UpdateComboBuilderUi();
+            RenderAnimalBoard();
+        }
+
+        private List<DrawOption> GetVisibleDrawOptions()
+        {
+            int filterProdId = 0;
+            ProductFilterItem filterItem = _cmbFilterLottery.SelectedItem as ProductFilterItem;
+            if (filterItem != null)
+            {
+                filterProdId = filterItem.Id;
+            }
+
+            var visible = new List<DrawOption>();
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (!ProductMatchesMode(opt.Product, _centerMode)) continue;
+                if (filterProdId > 0 && opt.Product.id != filterProdId) continue;
+                visible.Add(opt);
+            }
+            return visible;
+        }
+
+        private void SyncGroupHeaderVisuals(GroupUiRef grp)
+        {
+            if (grp == null) return;
+            int selCount = 0;
+            foreach (string k in grp.OpenKeys)
+            {
+                if (_selectedDrawKeys.Contains(k)) selCount++;
+            }
+            bool allSelected = grp.OpenKeys.Count > 0 && selCount == grp.OpenKeys.Count;
+            _suppressDrawEvents = true;
+            grp.HeaderChk.Checked = allSelected;
+            _suppressDrawEvents = false;
+            grp.CountLbl.Text = "· " + selCount + "/" + grp.OpenKeys.Count;
+            grp.TodoBtn.Text = allSelected ? "Quitar todo" : "Todo";
+        }
+
+        private void SyncGlobalDrawCheckboxes()
+        {
+            List<DrawOption> visible = GetVisibleDrawOptions();
+            int openTotal = 0;
+            int openSelected = 0;
+            foreach (DrawOption opt in visible)
+            {
+                if (opt.Closed) continue;
+                openTotal++;
+                if (_selectedDrawKeys.Contains(opt.Key)) openSelected++;
+            }
+            _suppressDrawEvents = true;
+            _chkAllDraws.Checked = openTotal > 0 && openSelected == openTotal;
+            _suppressDrawEvents = false;
         }
 
         private void RenderDrawChecklist()
@@ -1259,48 +1577,225 @@ namespace MHplayTaquilla
             _drawsScrollHost.SuspendLayout();
             _drawsScrollHost.Controls.Clear();
             _drawCheckboxes.Clear();
+            _groupRefs.Clear();
 
-            int filterProdId = 0;
-            if (_centerMode == "loterias" && _cmbFilterLottery.SelectedItem != null)
+            List<DrawOption> visible = GetVisibleDrawOptions();
+
+            if (visible.Count == 0)
             {
-                string raw = _cmbFilterLottery.SelectedItem.ToString();
-                int.TryParse(raw.Split('|')[0], out filterProdId);
+                Label emptyLbl = new Label
+                {
+                    Location = new Point(8, 12),
+                    Size = new Size(Math.Max(220, _drawsScrollHost.ClientSize.Width - 28), 54),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    ForeColor = Theme.TextSecondary,
+                    Font = Theme.FontSmall,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Text = (_centerMode == "tripleta")
+                        ? "No hay loterías de Tripleta activas. Actívalas en Productos o ejecuta el SQL 013."
+                        : "No hay sorteos disponibles para esta categoría."
+                };
+                _drawsScrollHost.Controls.Add(emptyLbl);
+                SyncGlobalDrawCheckboxes();
+                _drawsScrollHost.ResumeLayout();
+                return;
+            }
+
+            // Build sequential product groups (already sorted by Product.name ASC, DrawTime ASC)
+            var groupOrder = new List<int>();
+            var groupsMap = new Dictionary<int, List<DrawOption>>();
+            foreach (DrawOption opt in visible)
+            {
+                if (!groupsMap.ContainsKey(opt.Product.id))
+                {
+                    groupsMap[opt.Product.id] = new List<DrawOption>();
+                    groupOrder.Add(opt.Product.id);
+                }
+                groupsMap[opt.Product.id].Add(opt);
             }
 
             int y = 4;
-            foreach (DrawOption opt in _allDrawOptions)
+            int cardWidth = Math.Max(220, _drawsScrollHost.ClientSize.Width - 24);
+
+            foreach (int prodId in groupOrder)
             {
-                if (filterProdId > 0 && opt.Product.id != filterProdId) continue;
+                List<DrawOption> prodOpts = groupsMap[prodId];
+                LotteryProduct prod = prodOpts[0].Product;
+                bool isCollapsed = _collapsedProductIds.ContainsKey(prodId) && _collapsedProductIds[prodId];
 
-                DrawOption captured = opt;
-                bool isChecked = !captured.Closed && _selectedDrawKeys.Contains(captured.Key);
-
-                CheckBox chk = new CheckBox
+                var openKeys = new List<string>();
+                int selectedCount = 0;
+                foreach (DrawOption opt in prodOpts)
                 {
-                    Location = new Point(6, y),
-                    Width = _drawsScrollHost.ClientSize.Width - 28,
-                    Height = 26,
+                    if (!opt.Closed)
+                    {
+                        openKeys.Add(opt.Key);
+                        if (_selectedDrawKeys.Contains(opt.Key)) selectedCount++;
+                    }
+                }
+                bool allGroupChecked = openKeys.Count > 0 && selectedCount == openKeys.Count;
+
+                int rowsHeight = isCollapsed ? 0 : (prodOpts.Count * 26 + 6);
+                Panel groupCard = new Panel
+                {
+                    Location = new Point(4, y),
+                    Size = new Size(cardWidth, 32 + rowsHeight),
                     Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                    Enabled = !captured.Closed,
-                    Checked = isChecked,
-                    Text = captured.Product.name + " " + FormatHelpers.FormatDrawTime12h(captured.DrawTime) +
-                           (captured.Closed ? " (Cerrado)" : " (" + captured.Product.payout_multiplier.ToString("0") + "x)"),
-                    ForeColor = captured.Closed ? Theme.TextMuted : Color.White,
-                    Font = captured.Closed ? new Font(Theme.FontSmall, FontStyle.Strikeout) : Theme.FontBodyBold,
-                    Cursor = captured.Closed ? Cursors.Default : Cursors.Hand
+                    BackColor = Color.FromArgb(23, 27, 45),
+                    BorderStyle = BorderStyle.FixedSingle
                 };
-                chk.CheckedChanged += delegate
+
+                Panel headerPanel = new Panel
                 {
-                    if (_suppressDrawEvents || captured.Closed) return;
-                    if (chk.Checked) _selectedDrawKeys.Add(captured.Key);
-                    else _selectedDrawKeys.Remove(captured.Key);
+                    Dock = DockStyle.Top,
+                    Height = 32,
+                    BackColor = Color.FromArgb(19, 23, 38),
+                    Padding = new Padding(6, 0, 4, 0)
+                };
+                groupCard.Controls.Add(headerPanel);
+
+                Button btnCollapse = new Button
+                {
+                    Text = isCollapsed ? "►" : "▼",
+                    Dock = DockStyle.Right,
+                    Width = 26,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.Transparent,
+                    ForeColor = Theme.TextSecondary,
+                    Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                    Cursor = Cursors.Hand
+                };
+                btnCollapse.FlatAppearance.BorderSize = 0;
+                int capturedProdId = prodId;
+                btnCollapse.Click += delegate
+                {
+                    bool cur = _collapsedProductIds.ContainsKey(capturedProdId) && _collapsedProductIds[capturedProdId];
+                    _collapsedProductIds[capturedProdId] = !cur;
+                    RenderDrawChecklist();
+                };
+                headerPanel.Controls.Add(btnCollapse);
+
+                Button btnTodo = new Button
+                {
+                    Text = allGroupChecked ? "Quitar todo" : "Todo",
+                    Dock = DockStyle.Right,
+                    Width = 76,
+                    Enabled = openKeys.Count > 0,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.Transparent,
+                    ForeColor = Theme.EmeraldText,
+                    Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                    Cursor = openKeys.Count > 0 ? Cursors.Hand : Cursors.Default
+                };
+                btnTodo.FlatAppearance.BorderSize = 0;
+                headerPanel.Controls.Add(btnTodo);
+
+                Label lblCount = new Label
+                {
+                    Text = "· " + selectedCount + "/" + openKeys.Count,
+                    Dock = DockStyle.Right,
+                    Width = 48,
+                    TextAlign = ContentAlignment.MiddleRight,
+                    ForeColor = Theme.TextMuted,
+                    Font = new Font("Consolas", 8f, FontStyle.Regular)
+                };
+                headerPanel.Controls.Add(lblCount);
+
+                CheckBox chkGroup = new CheckBox
+                {
+                    Dock = DockStyle.Fill,
+                    Enabled = openKeys.Count > 0,
+                    Checked = allGroupChecked,
+                    Text = prod.name,
+                    ForeColor = Color.White,
+                    Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                    Cursor = openKeys.Count > 0 ? Cursors.Hand : Cursors.Default
+                };
+                headerPanel.Controls.Add(chkGroup);
+                chkGroup.BringToFront();
+
+                var grpRef = new GroupUiRef
+                {
+                    ProductId = prodId,
+                    HeaderChk = chkGroup,
+                    CountLbl = lblCount,
+                    TodoBtn = btnTodo,
+                    OpenKeys = openKeys,
+                    RowChecks = new List<CheckBox>()
+                };
+                _groupRefs[prodId] = grpRef;
+
+                EventHandler toggleGroupHandler = delegate
+                {
+                    if (_suppressDrawEvents || grpRef.OpenKeys.Count == 0) return;
+                    bool everyChecked = true;
+                    foreach (string k in grpRef.OpenKeys)
+                    {
+                        if (!_selectedDrawKeys.Contains(k)) { everyChecked = false; break; }
+                    }
+                    _suppressDrawEvents = true;
+                    foreach (string k in grpRef.OpenKeys)
+                    {
+                        if (everyChecked) _selectedDrawKeys.Remove(k);
+                        else _selectedDrawKeys.Add(k);
+                        if (_drawCheckboxes.ContainsKey(k))
+                        {
+                            _drawCheckboxes[k].Checked = !everyChecked;
+                        }
+                    }
+                    _suppressDrawEvents = false;
+                    SyncGroupHeaderVisuals(grpRef);
+                    SyncGlobalDrawCheckboxes();
+                    UpdateComboBuilderUi();
                     RenderAnimalBoard();
                 };
-                _drawsScrollHost.Controls.Add(chk);
-                _drawCheckboxes[captured.Key] = chk;
-                y += 28;
+                chkGroup.CheckedChanged += toggleGroupHandler;
+                btnTodo.Click += toggleGroupHandler;
+
+                if (!isCollapsed)
+                {
+                    int ry = 35;
+                    foreach (DrawOption opt in prodOpts)
+                    {
+                        DrawOption captured = opt;
+                        bool isChecked = !captured.Closed && _selectedDrawKeys.Contains(captured.Key);
+
+                        CheckBox chk = new CheckBox
+                        {
+                            Location = new Point(12, ry),
+                            Width = cardWidth - 20,
+                            Height = 24,
+                            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                            Enabled = !captured.Closed,
+                            Checked = isChecked,
+                            Text = captured.Product.name + " · " + FormatHelpers.FormatDrawTime12h(captured.DrawTime) +
+                                   (captured.Closed ? " (Cerrado)" : ""),
+                            ForeColor = captured.Closed ? Theme.TextMuted : Color.White,
+                            Font = captured.Closed ? new Font(Theme.FontSmall, FontStyle.Strikeout) : new Font("Segoe UI", 9f, FontStyle.Bold),
+                            Cursor = captured.Closed ? Cursors.Default : Cursors.Hand
+                        };
+                        chk.CheckedChanged += delegate
+                        {
+                            if (_suppressDrawEvents || captured.Closed) return;
+                            if (chk.Checked) _selectedDrawKeys.Add(captured.Key);
+                            else _selectedDrawKeys.Remove(captured.Key);
+                            SyncGroupHeaderVisuals(grpRef);
+                            SyncGlobalDrawCheckboxes();
+                            UpdateComboBuilderUi();
+                            RenderAnimalBoard();
+                        };
+                        groupCard.Controls.Add(chk);
+                        _drawCheckboxes[captured.Key] = chk;
+                        grpRef.RowChecks.Add(chk);
+                        ry += 26;
+                    }
+                }
+
+                _drawsScrollHost.Controls.Add(groupCard);
+                y += groupCard.Height + 6;
             }
 
+            SyncGlobalDrawCheckboxes();
             _drawsScrollHost.ResumeLayout();
         }
 
@@ -1308,29 +1803,34 @@ namespace MHplayTaquilla
         {
             _suppressDrawEvents = true;
             bool checkAll = _chkAllDraws.Checked;
-            _selectedDrawKeys.Clear();
-            foreach (DrawOption opt in _allDrawOptions)
+            List<DrawOption> visible = GetVisibleDrawOptions();
+            foreach (DrawOption opt in visible)
             {
-                if (!opt.Closed && checkAll)
-                {
-                    _selectedDrawKeys.Add(opt.Key);
-                }
+                if (opt.Closed) continue;
+                if (checkAll) _selectedDrawKeys.Add(opt.Key);
+                else _selectedDrawKeys.Remove(opt.Key);
                 if (_drawCheckboxes.ContainsKey(opt.Key))
                 {
-                    _drawCheckboxes[opt.Key].Checked = checkAll && !opt.Closed;
+                    _drawCheckboxes[opt.Key].Checked = checkAll;
                 }
             }
             _chkPeriodM.Checked = checkAll;
             _chkPeriodT.Checked = checkAll;
             _chkPeriodN.Checked = checkAll;
             _suppressDrawEvents = false;
+            foreach (GroupUiRef grp in _groupRefs.Values)
+            {
+                SyncGroupHeaderVisuals(grp);
+            }
+            UpdateComboBuilderUi();
             RenderAnimalBoard();
         }
 
         private void TogglePeriod(string period, bool check)
         {
             _suppressDrawEvents = true;
-            foreach (DrawOption opt in _allDrawOptions)
+            List<DrawOption> visible = GetVisibleDrawOptions();
+            foreach (DrawOption opt in visible)
             {
                 if (opt.Closed || opt.Period != period) continue;
                 if (check) _selectedDrawKeys.Add(opt.Key);
@@ -1342,6 +1842,12 @@ namespace MHplayTaquilla
                 }
             }
             _suppressDrawEvents = false;
+            foreach (GroupUiRef grp in _groupRefs.Values)
+            {
+                SyncGroupHeaderVisuals(grp);
+            }
+            SyncGlobalDrawCheckboxes();
+            UpdateComboBuilderUi();
             RenderAnimalBoard();
         }
 
@@ -1463,18 +1969,291 @@ namespace MHplayTaquilla
             { "74", "Turpial" }, { "75", "Guacharo" }
         };
 
+        private List<DrawOption> GetSelectedOpenDraws()
+        {
+            var list = new List<DrawOption>();
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (!opt.Closed && _selectedDrawKeys.Contains(opt.Key))
+                {
+                    list.Add(opt);
+                }
+            }
+            return list;
+        }
+
+        private List<DrawOption> GetSelectedComboDraws()
+        {
+            var list = new List<DrawOption>();
+            foreach (DrawOption opt in GetSelectedOpenDraws())
+            {
+                if (FormatHelpers.GetRequiredSelections(opt.Product) > 1)
+                {
+                    list.Add(opt);
+                }
+            }
+            return list;
+        }
+
+        private LotteryProduct GetActiveComboProduct()
+        {
+            List<DrawOption> comboDraws = GetSelectedComboDraws();
+            if (comboDraws.Count > 0) return comboDraws[0].Product;
+            foreach (LotteryProduct p in _products)
+            {
+                if (FormatHelpers.IsTripletaProduct(p)) return p;
+            }
+            return null;
+        }
+
+        private bool IsComboModeActive()
+        {
+            return _centerMode == "tripleta" || GetSelectedComboDraws().Count > 0;
+        }
+
+        private int GetRequiredComboCount()
+        {
+            List<DrawOption> comboDraws = GetSelectedComboDraws();
+            if (comboDraws.Count > 0)
+            {
+                int maxReq = 1;
+                foreach (DrawOption d in comboDraws)
+                {
+                    int req = FormatHelpers.GetRequiredSelections(d.Product);
+                    if (req > maxReq) maxReq = req;
+                }
+                return maxReq;
+            }
+            LotteryProduct p = GetActiveComboProduct();
+            return p != null ? FormatHelpers.GetRequiredSelections(p) : 3;
+        }
+
+        private bool ResolveTokenLabel(LotteryProduct prod, string rawToken, out string normNum, out string dispName, out string errorMsg)
+        {
+            normNum = FormatHelpers.NormalizeTokenByFormat(rawToken, prod.formato_numero, prod.animal_set);
+            dispName = "";
+            errorMsg = null;
+
+            if (FormatHelpers.IsTripleProduct(prod))
+            {
+                if (!FormatHelpers.IsValidTriple3Digits(normNum))
+                {
+                    errorMsg = "#" + rawToken + " invalido para " + prod.name + " (usa 000 a 999)";
+                    return false;
+                }
+                dispName = "Triple " + normNum;
+                return true;
+            }
+            if (FormatHelpers.IsTerminalProduct(prod))
+            {
+                if (!FormatHelpers.IsValidTerminal2Digits(normNum))
+                {
+                    errorMsg = "#" + rawToken + " invalido para " + prod.name + " (usa 00 a 99)";
+                    return false;
+                }
+                dispName = "Terminal " + normNum;
+                return true;
+            }
+            if (prod.animals != null && prod.animals.Count > 0)
+            {
+                string lookup = normNum;
+                AnimalitoEntry found = prod.animals.Find(delegate(AnimalitoEntry a) { return a.number == lookup; });
+                if (found == null)
+                {
+                    errorMsg = "#" + normNum + " no existe en " + prod.name;
+                    return false;
+                }
+                normNum = found.number;
+                dispName = found.name;
+                return true;
+            }
+            if (string.IsNullOrWhiteSpace(normNum))
+            {
+                errorMsg = "Seleccion vacia para " + prod.name;
+                return false;
+            }
+            dispName = "#" + normNum;
+            return true;
+        }
+
+        private void UpdateComboBuilderUi()
+        {
+            if (_panelComboBuilder == null) return;
+            bool active = IsComboModeActive();
+            _panelComboBuilder.Visible = active;
+            if (!active) return;
+
+            LotteryProduct comboProd = GetActiveComboProduct();
+            int req = Math.Max(2, GetRequiredComboCount());
+            string label = comboProd != null ? FormatHelpers.GetProductGameTypeLabel(comboProd) : "Tripleta";
+
+            _lblComboTitle.Text = "Armar " + label + " (" + _comboSlots.Count + "/" + req + ")";
+            _btnComboClear.Visible = (_comboSlots.Count > 0);
+            _btnAddCombo.Text = "Agregar " + label + " al Ticket";
+            _btnAddCombo.Enabled = (_comboSlots.Count == req);
+
+            _tblComboSlots.SuspendLayout();
+            _tblComboSlots.Controls.Clear();
+            _tblComboSlots.ColumnStyles.Clear();
+            _tblComboSlots.ColumnCount = req;
+            float pct = 100f / req;
+            for (int i = 0; i < req; i++)
+            {
+                _tblComboSlots.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, pct));
+                string tok = i < _comboSlots.Count ? _comboSlots[i] : null;
+                string tokName = "Toca tablero";
+                if (!string.IsNullOrEmpty(tok) && comboProd != null)
+                {
+                    string tmpN, tmpName, tmpErr;
+                    if (ResolveTokenLabel(comboProd, tok, out tmpN, out tmpName, out tmpErr))
+                    {
+                        tokName = tmpName;
+                    }
+                    else if (FallbackAnimalNames.ContainsKey(tok))
+                    {
+                        tokName = FallbackAnimalNames[tok];
+                    }
+                    else
+                    {
+                        tokName = "#" + tok;
+                    }
+                }
+                int slotIdx = i;
+                Button slotBtn = new Button
+                {
+                    Dock = DockStyle.Fill,
+                    Margin = new Padding(2, 0, 2, 0),
+                    FlatStyle = FlatStyle.Flat,
+                    UseCompatibleTextRendering = true,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    BackColor = tok != null ? Color.FromArgb(62, 46, 20) : Color.FromArgb(17, 21, 36),
+                    ForeColor = tok != null ? Color.White : Theme.TextMuted,
+                    Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
+                    Enabled = (tok != null),
+                    Cursor = (tok != null) ? Cursors.Hand : Cursors.Default,
+                    Text = (tok != null ? "#" + tok : "Sel. " + (i + 1)) + Environment.NewLine + tokName
+                };
+                slotBtn.FlatAppearance.BorderColor = tok != null ? Theme.AmberText : Color.FromArgb(52, 62, 88);
+                slotBtn.FlatAppearance.BorderSize = 1;
+                slotBtn.Click += delegate
+                {
+                    if (slotIdx >= 0 && slotIdx < _comboSlots.Count)
+                    {
+                        _comboSlots.RemoveAt(slotIdx);
+                        UpdateComboBuilderUi();
+                        RenderAnimalBoard();
+                    }
+                };
+                _tblComboSlots.Controls.Add(slotBtn, i, 0);
+            }
+            _tblComboSlots.ResumeLayout();
+
+            if (comboProd != null)
+            {
+                string curr = (_cmbCurrency != null && _cmbCurrency.SelectedItem != null) ? _cmbCurrency.SelectedItem.ToString() : "Bs.";
+                double amt;
+                if (!double.TryParse((_txtAmount.Text ?? "").Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out amt) || amt <= 0)
+                {
+                    amt = 0;
+                }
+                string comboNum = _comboSlots.Count == req
+                    ? FormatHelpers.FormatPlayCombination(FormatHelpers.SortCombinationTokens(_comboSlots))
+                    : "";
+                double maxBet = GetEffectiveMaxBet(comboProd, comboNum);
+                double pot = amt * comboProd.payout_multiplier;
+
+                string stats = "Cupo: " + FormatHelpers.FormatMoney(maxBet, curr) +
+                               " · Premio (" + comboProd.payout_multiplier.ToString("0.##") + "x): " +
+                               FormatHelpers.FormatMoney(pot, curr);
+
+                List<DrawOption> selComboDraws = GetSelectedComboDraws();
+                if (selComboDraws.Count > 0)
+                {
+                    int refProdId = comboProd.producto_referencia_id.HasValue ? comboProd.producto_referencia_id.Value : comboProd.id;
+                    LotteryProduct refProd = _products.Find(delegate(LotteryProduct p) { return p.id == refProdId; });
+                    if (refProd != null)
+                    {
+                        string firstTime = selComboDraws[0].DrawTime;
+                        string dateIso = _dtpPosDate.Value.ToString("yyyy-MM-dd");
+                        var closedSet = new HashSet<string>();
+                        foreach (DrawResult d in _todayDraws)
+                        {
+                            if (d.draw_date == dateIso) closedSet.Add(d.product_id + "__" + d.draw_time);
+                        }
+                        int remCount = 0;
+                        foreach (string t in refProd.draw_times)
+                        {
+                            if (string.CompareOrdinal(t, firstTime) >= 0 && !closedSet.Contains(refProd.id + "__" + t))
+                            {
+                                remCount++;
+                            }
+                        }
+                        stats += " · " + remCount + " sort.";
+                    }
+                }
+                _lblComboStats.Text = stats;
+            }
+            else
+            {
+                _lblComboStats.Text = "";
+            }
+        }
+
+        private void ToggleComboBoardToken(string rawToken)
+        {
+            _lblPosFeedback.Text = "";
+            LotteryProduct refProd = GetActiveComboProduct();
+            string norm = refProd != null
+                ? FormatHelpers.NormalizeTokenByFormat(rawToken, refProd.formato_numero, refProd.animal_set)
+                : (rawToken ?? "").Trim();
+            int req = GetRequiredComboCount();
+            bool allowRepeat = refProd != null && refProd.permite_repetidos;
+
+            if (!allowRepeat && _comboSlots.Contains(norm))
+            {
+                _comboSlots.Remove(norm);
+                UpdateComboBuilderUi();
+                RenderAnimalBoard();
+                return;
+            }
+            if (_comboSlots.Count >= req)
+            {
+                _lblPosFeedback.ForeColor = Theme.RoseText;
+                _lblPosFeedback.Text = "Ya seleccionaste " + req + " figuras. Pulsa 'Agregar' o quita una.";
+                return;
+            }
+            _comboSlots.Add(norm);
+            UpdateComboBuilderUi();
+            RenderAnimalBoard();
+        }
+
         private Button CreateAnimalTileButton(AnimalitoEntry a)
         {
             int countInSlip = 0;
             foreach (DraftPlay p in _plays)
             {
-                if (p.AnimalNumber == a.number) countInSlip++;
+                if (p.AnimalNumber == a.number || (p.Selections != null && p.Selections.Contains(a.number)))
+                {
+                    countInSlip++;
+                }
             }
 
+            int comboIdx = _comboSlots.IndexOf(a.number);
             AnimalitoEntry captured = a;
             string displayName = !string.IsNullOrWhiteSpace(captured.name)
                 ? captured.name
                 : (FallbackAnimalNames.ContainsKey(captured.number ?? "") ? FallbackAnimalNames[captured.number] : "");
+
+            string badgeText = comboIdx >= 0
+                ? ("  #" + (comboIdx + 1))
+                : (countInSlip > 0 ? ("  x" + countInSlip) : "");
+
+            Color bg = comboIdx >= 0
+                ? Color.FromArgb(72, 52, 18)
+                : (countInSlip > 0 ? Theme.EmeraldBg : Color.FromArgb(24, 32, 50));
+            Color border = comboIdx >= 0
+                ? Theme.AmberText
+                : (countInSlip > 0 ? Theme.Emerald : Color.FromArgb(46, 56, 80));
 
             Button btn = new Button
             {
@@ -1484,17 +2263,24 @@ namespace MHplayTaquilla
                 FlatStyle = FlatStyle.Flat,
                 UseCompatibleTextRendering = true,
                 TextAlign = ContentAlignment.MiddleLeft,
-                BackColor = countInSlip > 0 ? Theme.EmeraldBg : Color.FromArgb(24, 32, 50),
+                BackColor = bg,
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 8f, FontStyle.Bold),
                 Cursor = Cursors.Hand,
-                Text = captured.number + (countInSlip > 0 ? "  x" + countInSlip : "") + Environment.NewLine + displayName
+                Text = captured.number + badgeText + Environment.NewLine + displayName
             };
-            btn.FlatAppearance.BorderColor = countInSlip > 0 ? Theme.Emerald : Color.FromArgb(46, 56, 80);
+            btn.FlatAppearance.BorderColor = border;
             btn.FlatAppearance.BorderSize = 1;
             btn.Click += delegate
             {
-                AddAnimalPlays(new List<string> { captured.number });
+                if (IsComboModeActive())
+                {
+                    ToggleComboBoardToken(captured.number);
+                }
+                else
+                {
+                    AddAnimalPlays(new List<string> { captured.number });
+                }
                 _txtQuickNumber.Focus();
             };
             return btn;
@@ -1503,8 +2289,63 @@ namespace MHplayTaquilla
         private void SubmitQuickEntry()
         {
             string raw = (_txtQuickNumber.Text ?? "").Trim();
-            if (string.IsNullOrEmpty(raw)) return;
-            string[] tokens = raw.Split(new char[] { ' ', ',', ';', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (string.IsNullOrEmpty(raw))
+            {
+                if (IsComboModeActive() && _comboSlots.Count == GetRequiredComboCount())
+                {
+                    AddComboPlays(new List<string>(_comboSlots), null);
+                }
+                return;
+            }
+            string[] tokens = raw.Split(new char[] { ' ', ',', ';', '\t', '-' }, StringSplitOptions.RemoveEmptyEntries);
+            if (IsComboModeActive())
+            {
+                int req = GetRequiredComboCount();
+                if (tokens.Length == req)
+                {
+                    if (AddComboPlays(new List<string>(tokens), null))
+                    {
+                        _txtQuickNumber.Text = "";
+                    }
+                }
+                else if (tokens.Length == 1)
+                {
+                    LotteryProduct refProd = GetActiveComboProduct();
+                    string norm = refProd != null
+                        ? FormatHelpers.NormalizeTokenByFormat(tokens[0], refProd.formato_numero, refProd.animal_set)
+                        : tokens[0].Trim();
+                    bool allowRepeat = refProd != null && refProd.permite_repetidos;
+                    if (!allowRepeat && _comboSlots.Contains(norm))
+                    {
+                        _comboSlots.Remove(norm);
+                        UpdateComboBuilderUi();
+                        RenderAnimalBoard();
+                        _txtQuickNumber.Text = "";
+                    }
+                    else if (_comboSlots.Count + 1 == req)
+                    {
+                        var combined = new List<string>(_comboSlots);
+                        combined.Add(tokens[0]);
+                        if (AddComboPlays(combined, null))
+                        {
+                            _txtQuickNumber.Text = "";
+                        }
+                    }
+                    else
+                    {
+                        ToggleComboBoardToken(tokens[0]);
+                        _txtQuickNumber.Text = "";
+                    }
+                }
+                else
+                {
+                    _lblPosFeedback.ForeColor = Theme.RoseText;
+                    _lblPosFeedback.Text = "Ingresa " + req + " numeros separados por espacio (ej. 05 12 24).";
+                }
+                _txtQuickNumber.Focus();
+                return;
+            }
+
             AddAnimalPlays(new List<string>(tokens));
             _txtQuickNumber.Text = "";
             _txtQuickNumber.Focus();
@@ -1512,7 +2353,27 @@ namespace MHplayTaquilla
 
         private double GetEffectiveMaxBet(LotteryProduct product, string animalNumber)
         {
-            double effectiveMax = Math.Min(product.max_bet, _user.max_bet_limit > 0 ? _user.max_bet_limit : product.max_bet);
+            double typeDefaultCap;
+            if (FormatHelpers.IsTripleProduct(product))
+            {
+                typeDefaultCap = _user.cupo_triples > 0 ? _user.cupo_triples : _user.max_bet_limit;
+            }
+            else if (FormatHelpers.IsTripletaProduct(product))
+            {
+                typeDefaultCap = _user.cupo_tripletas > 0
+                    ? _user.cupo_tripletas
+                    : (_user.cupo_animalitos > 0 ? _user.cupo_animalitos : _user.max_bet_limit);
+            }
+            else
+            {
+                typeDefaultCap = _user.cupo_animalitos > 0 ? _user.cupo_animalitos : _user.max_bet_limit;
+            }
+
+            double prodBaseCap = product.cupo_base_max > 0
+                ? Math.Min(product.max_bet, product.cupo_base_max)
+                : product.max_bet;
+            double effectiveMax = typeDefaultCap > 0 ? Math.Min(prodBaseCap, typeDefaultCap) : prodBaseCap;
+
             var bestByNode = new Dictionary<int, TopeJugada>();
             var bestSpecByNode = new Dictionary<int, int>();
 
@@ -1539,18 +2400,161 @@ namespace MHplayTaquilla
             return effectiveMax;
         }
 
+        private bool AddComboPlays(List<string> rawTokens, List<DrawOption> explicitDraws)
+        {
+            _lblPosFeedback.Text = "";
+            List<DrawOption> targetDraws = explicitDraws ?? GetSelectedComboDraws();
+            if (targetDraws.Count == 0)
+            {
+                _lblPosFeedback.ForeColor = Theme.RoseText;
+                _lblPosFeedback.Text = GetActiveComboProduct() == null
+                    ? "No hay productos de Tripletas activos."
+                    : "Marca al menos un sorteo de Tripleta disponible en la lista.";
+                return false;
+            }
+
+            double amt;
+            if (!double.TryParse((_txtAmount.Text ?? "").Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out amt) || amt <= 0)
+            {
+                _lblPosFeedback.ForeColor = Theme.RoseText;
+                _lblPosFeedback.Text = "Ingresa un monto valido mayor a 0.";
+                return false;
+            }
+
+            var cleaned = new List<string>();
+            foreach (string t in rawTokens)
+            {
+                string ct = (t ?? "").Trim();
+                if (ct.Length > 0) cleaned.Add(ct);
+            }
+
+            string curr = (_cmbCurrency.SelectedItem != null) ? _cmbCurrency.SelectedItem.ToString() : "Bs.";
+            string dateIso = _dtpPosDate.Value.ToString("yyyy-MM-dd");
+            string firstError = null;
+            int added = 0;
+
+            foreach (DrawOption opt in targetDraws)
+            {
+                LotteryProduct prod = opt.Product;
+                int reqCount = FormatHelpers.GetRequiredSelections(prod);
+                if (cleaned.Count != reqCount)
+                {
+                    if (firstError == null) firstError = prod.name + " requiere exactamente " + reqCount + " selecciones.";
+                    continue;
+                }
+
+                var resolvedTokens = new List<string>();
+                var resolvedNames = new List<string>();
+                string invalidReason = null;
+
+                foreach (string rawTok in cleaned)
+                {
+                    string tokNum, tokName, tokErr;
+                    if (!ResolveTokenLabel(prod, rawTok, out tokNum, out tokName, out tokErr))
+                    {
+                        invalidReason = tokErr ?? "Seleccion invalida.";
+                        break;
+                    }
+                    if (!prod.permite_repetidos && resolvedTokens.Contains(tokNum))
+                    {
+                        invalidReason = "No se permiten numeros repetidos en " + prod.name + " (#" + tokNum + ").";
+                        break;
+                    }
+                    resolvedTokens.Add(tokNum);
+                    resolvedNames.Add(tokName);
+                }
+
+                if (invalidReason != null)
+                {
+                    if (firstError == null) firstError = invalidReason;
+                    continue;
+                }
+
+                List<string> orderedTokens = resolvedTokens;
+                List<string> orderedNames = resolvedNames;
+                if (!prod.orden_importa)
+                {
+                    var nameMap = new Dictionary<string, string>();
+                    for (int idx = 0; idx < resolvedTokens.Count; idx++)
+                    {
+                        if (!nameMap.ContainsKey(resolvedTokens[idx])) nameMap[resolvedTokens[idx]] = resolvedNames[idx];
+                    }
+                    orderedTokens = FormatHelpers.SortCombinationTokens(resolvedTokens);
+                    orderedNames = new List<string>();
+                    foreach (string n in orderedTokens)
+                    {
+                        orderedNames.Add(nameMap.ContainsKey(n) ? nameMap[n] : n);
+                    }
+                }
+
+                string comboCode = FormatHelpers.FormatPlayCombination(orderedTokens);
+                string gameCode = FormatHelpers.GetProductGameTypeCode(prod);
+                string gameLabel = FormatHelpers.GetProductGameTypeLabel(prod);
+                string comboDisplayName = gameCode + ": " + string.Join(" · ", orderedNames.ToArray());
+                string playKey = prod.id + "-" + dateIso + "-" + opt.DrawTime + "-" + comboCode;
+                DraftPlay existing = _plays.Find(delegate(DraftPlay p) { return p.Key == playKey; });
+                double alreadyInSlip = existing != null ? existing.Amount : 0;
+                double effectiveMax = GetEffectiveMaxBet(prod, comboCode);
+
+                if (amt < prod.min_bet || (alreadyInSlip + amt) > effectiveMax)
+                {
+                    if (firstError == null) firstError = prod.code + " #" + comboCode + ": tope " + prod.min_bet + " a " + effectiveMax;
+                    continue;
+                }
+
+                if (existing != null)
+                {
+                    existing.Amount = Math.Round(existing.Amount + amt, 2);
+                }
+                else
+                {
+                    _plays.Add(new DraftPlay
+                    {
+                        Key = playKey,
+                        ProductId = prod.id,
+                        ProductName = prod.name,
+                        ProductCode = prod.code,
+                        GameTypeCode = gameCode,
+                        GameTypeName = gameLabel,
+                        Selections = orderedTokens,
+                        DrawDate = dateIso,
+                        DrawTime = opt.DrawTime,
+                        AnimalNumber = comboCode,
+                        AnimalName = comboDisplayName,
+                        Amount = Math.Round(amt, 2),
+                        PayoutMultiplier = prod.payout_multiplier,
+                        Currency = curr
+                    });
+                }
+                added++;
+            }
+
+            if (added > 0)
+            {
+                _comboSlots.Clear();
+            }
+            if (firstError != null && added == 0)
+            {
+                _lblPosFeedback.ForeColor = Theme.RoseText;
+                _lblPosFeedback.Text = firstError;
+            }
+            else if (firstError != null)
+            {
+                _lblPosFeedback.ForeColor = Theme.AmberText;
+                _lblPosFeedback.Text = firstError;
+            }
+
+            RefreshSlipGrid();
+            UpdateComboBuilderUi();
+            RenderAnimalBoard();
+            return added > 0 && firstError == null;
+        }
+
         private void AddAnimalPlays(List<string> rawNumbers)
         {
             _lblPosFeedback.Text = "";
 
-            var targetDraws = new List<DrawOption>();
-            foreach (DrawOption opt in _allDrawOptions)
-            {
-                if (!opt.Closed && _selectedDrawKeys.Contains(opt.Key))
-                {
-                    targetDraws.Add(opt);
-                }
-            }
+            List<DrawOption> targetDraws = GetSelectedOpenDraws();
             if (targetDraws.Count == 0)
             {
                 _lblPosFeedback.ForeColor = Theme.RoseText;
@@ -1566,44 +2570,57 @@ namespace MHplayTaquilla
                 return;
             }
 
+            var singleDraws = new List<DrawOption>();
+            var comboDraws = new List<DrawOption>();
+            foreach (DrawOption opt in targetDraws)
+            {
+                if (FormatHelpers.GetRequiredSelections(opt.Product) > 1) comboDraws.Add(opt);
+                else singleDraws.Add(opt);
+            }
+
+            var rawList = new List<string>();
+            foreach (string r in rawNumbers)
+            {
+                string c = (r ?? "").Trim();
+                if (c.Length > 0) rawList.Add(c);
+            }
+
+            if (comboDraws.Count > 0 && rawList.Count == FormatHelpers.GetRequiredSelections(comboDraws[0].Product))
+            {
+                AddComboPlays(rawList, comboDraws);
+                if (singleDraws.Count == 0) return;
+            }
+            else if (comboDraws.Count > 0 && singleDraws.Count == 0)
+            {
+                if (rawList.Count == 1)
+                {
+                    ToggleComboBoardToken(rawList[0]);
+                    return;
+                }
+                _lblPosFeedback.ForeColor = Theme.RoseText;
+                _lblPosFeedback.Text = comboDraws[0].Product.name + " requiere " + FormatHelpers.GetRequiredSelections(comboDraws[0].Product) + " selecciones (ej. 05 12 24).";
+                return;
+            }
+
             string curr = (_cmbCurrency.SelectedItem != null) ? _cmbCurrency.SelectedItem.ToString() : "Bs.";
             string dateIso = _dtpPosDate.Value.ToString("yyyy-MM-dd");
             string firstError = null;
             int added = 0;
 
-            foreach (string raw in rawNumbers)
+            foreach (string rawClean in rawList)
             {
-                string rawClean = (raw ?? "").Trim();
-                if (rawClean.Length == 0) continue;
-
-                foreach (DrawOption opt in targetDraws)
+                foreach (DrawOption opt in singleDraws)
                 {
                     LotteryProduct prod = opt.Product;
-                    string norm = FormatHelpers.NormalizePlayNumber(rawClean, prod.animal_set);
-                    string playNumber = norm;
-                    string playName = "";
-
-                    if (FormatHelpers.IsTripleSet(prod.animal_set))
+                    string playNumber, resolvedName, errMsg;
+                    if (!ResolveTokenLabel(prod, rawClean, out playNumber, out resolvedName, out errMsg))
                     {
-                        if (!FormatHelpers.IsValidTriple3Digits(norm))
-                        {
-                            if (firstError == null) firstError = "#" + rawClean + " invalido para " + prod.name + " (usa 000 a 999)";
-                            continue;
-                        }
-                        playNumber = norm;
-                        playName = "Triple";
+                        if (firstError == null) firstError = errMsg;
+                        continue;
                     }
-                    else
-                    {
-                        AnimalitoEntry found = prod.animals.Find(delegate(AnimalitoEntry a) { return a.number == norm; });
-                        if (found == null)
-                        {
-                            if (firstError == null) firstError = "#" + norm + " no existe en " + prod.name;
-                            continue;
-                        }
-                        playNumber = found.number;
-                        playName = found.name;
-                    }
+                    string playName = FormatHelpers.IsTripleProduct(prod) ? "Triple" : resolvedName;
+                    string gameCode = FormatHelpers.GetProductGameTypeCode(prod);
+                    string gameLabel = FormatHelpers.GetProductGameTypeLabel(prod);
 
                     string key = prod.id + "-" + dateIso + "-" + opt.DrawTime + "-" + playNumber;
                     DraftPlay existing = _plays.Find(delegate(DraftPlay p) { return p.Key == key; });
@@ -1627,6 +2644,9 @@ namespace MHplayTaquilla
                             ProductId = prod.id,
                             ProductName = prod.name,
                             ProductCode = prod.code,
+                            GameTypeCode = gameCode,
+                            GameTypeName = gameLabel,
+                            Selections = new List<string> { playNumber },
                             DrawDate = dateIso,
                             DrawTime = opt.DrawTime,
                             AnimalNumber = playNumber,
@@ -1666,8 +2686,17 @@ namespace MHplayTaquilla
             {
                 total += p.Amount;
                 maxPrize += p.Amount * p.PayoutMultiplier;
+                bool isSpecialType = (p.Selections != null && p.Selections.Count > 1) ||
+                                     (!string.IsNullOrWhiteSpace(p.GameTypeCode) && !string.Equals(p.GameTypeCode, "ANIMALITOS", StringComparison.OrdinalIgnoreCase));
+                string tag = string.Equals(p.GameTypeCode, "TRIPLETAS", StringComparison.OrdinalIgnoreCase)
+                    ? "TRIPLETA"
+                    : (p.GameTypeCode ?? "");
+                string playDisplay = isSpecialType
+                    ? ("[" + tag + "] #" + p.AnimalNumber + " " + p.AnimalName)
+                    : ("#" + p.AnimalNumber + " " + p.AnimalName);
+
                 _gridSlip.Rows.Add(
-                    "#" + p.AnimalNumber + " " + p.AnimalName,
+                    playDisplay,
                     p.ProductCode + " " + FormatHelpers.FormatDrawTime12h(p.DrawTime),
                     p.Amount.ToString("N2", CultureInfo.GetCultureInfo("es-VE"))
                 );
@@ -1682,17 +2711,28 @@ namespace MHplayTaquilla
         private async Task SellTicketAsync()
         {
             if (_plays.Count == 0 || !_btnSellPrint.Enabled) return;
+            string curr = (_cmbCurrency.SelectedItem != null) ? _cmbCurrency.SelectedItem.ToString() : "Bs.";
+            if (!_canSellDollars && string.Equals(curr, "$", StringComparison.Ordinal))
+            {
+                _lblPosFeedback.ForeColor = Theme.RoseText;
+                _lblPosFeedback.Text = "La venta en dolares ($) esta deshabilitada para tu nivel por el Master.";
+                ApplyCurrencyPermission();
+                return;
+            }
             _btnSellPrint.Enabled = false;
             _btnSellPrint.Text = "Registrando...";
             _lblPosFeedback.Text = "";
 
             try
             {
-                Ticket sold = await _api.CreateTicketAsync(_user.id, _plays);
+                string effectiveCurr = _canSellDollars ? curr : "Bs.";
+                Ticket sold = await _api.CreateTicketAsync(_user.id, _plays, effectiveCurr);
                 _lastSoldTicket = sold;
                 _btnReprintLast.Enabled = true;
                 _plays.Clear();
+                _comboSlots.Clear();
                 RefreshSlipGrid();
+                UpdateComboBuilderUi();
                 RenderAnimalBoard();
 
                 _lblPosFeedback.ForeColor = Theme.EmeraldText;
@@ -1931,6 +2971,9 @@ namespace MHplayTaquilla
                     ProductId = item.product_id,
                     ProductName = item.product_name,
                     ProductCode = item.product_code,
+                    GameTypeCode = item.game_type_code,
+                    GameTypeName = item.game_type_name,
+                    Selections = item.selections,
                     DrawDate = dateIso,
                     DrawTime = timeToUse,
                     AnimalNumber = item.animal_number,
@@ -1983,7 +3026,12 @@ namespace MHplayTaquilla
                     string summary = (t.items != null ? t.items.Count : 0) + " jugada(s)";
                     if (t.items != null && t.items.Count > 0)
                     {
-                        summary += ": " + t.items[0].product_code + " #" + t.items[0].animal_number;
+                        TicketItem firstItem = t.items[0];
+                        string typeTag = (firstItem.selections != null && firstItem.selections.Count > 1) ||
+                                         string.Equals(firstItem.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase)
+                            ? "[TRIPLETA] "
+                            : "";
+                        summary += ": " + typeTag + firstItem.product_code + " #" + firstItem.animal_number;
                         if (t.items.Count > 1) summary += " +" + (t.items.Count - 1);
                     }
                     string created = (t.created_at != null && t.created_at.Length >= 16) ? t.created_at.Substring(0, 16) : (t.created_at ?? "");

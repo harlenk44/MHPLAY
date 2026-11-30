@@ -109,6 +109,12 @@ namespace MHplayTaquilla
             public List<TopeJugada> topes { get; set; }
         }
 
+        private class PermissionsEnvelope
+        {
+            public string role { get; set; }
+            public Dictionary<string, bool> permissions { get; set; }
+        }
+
         private Task<T> SendAsync<T>(string method, string path, object body)
         {
             return Task.Factory.StartNew<T>(delegate
@@ -334,6 +340,14 @@ namespace MHplayTaquilla
             return (res != null && res.topes != null) ? res.topes : new List<TopeJugada>();
         }
 
+        public async Task<Dictionary<string, bool>> GetMyPermissionsAsync()
+        {
+            PermissionsEnvelope res = IsSupabaseMode
+                ? await RpcAsync<PermissionsEnvelope>("mhplay_get_my_permissions", null)
+                : await SendAsync<PermissionsEnvelope>("GET", "/api/auth/permissions", null);
+            return (res != null && res.permissions != null) ? res.permissions : new Dictionary<string, bool>();
+        }
+
         public async Task<List<DrawResult>> GetDrawsAsync(string dateIso)
         {
             DrawsEnvelope res;
@@ -354,7 +368,7 @@ namespace MHplayTaquilla
             return (res != null && res.draws != null) ? res.draws : new List<DrawResult>();
         }
 
-        public async Task<Ticket> CreateTicketAsync(int agencyId, List<DraftPlay> plays)
+        public async Task<Ticket> CreateTicketAsync(int agencyId, List<DraftPlay> plays, string currency = null)
         {
             var items = new List<Dictionary<string, object>>();
             foreach (DraftPlay p in plays)
@@ -364,6 +378,10 @@ namespace MHplayTaquilla
                 item["draw_date"] = p.DrawDate;
                 item["draw_time"] = p.DrawTime;
                 item["animal_number"] = p.AnimalNumber;
+                if (p.Selections != null && p.Selections.Count > 0)
+                {
+                    item["selections"] = p.Selections;
+                }
                 item["amount"] = p.Amount;
                 items.Add(item);
             }
@@ -383,6 +401,10 @@ namespace MHplayTaquilla
                 var payload = new Dictionary<string, object>();
                 payload["p_agency_id"] = agencyId;
                 payload["p_items"] = items;
+                if (string.Equals(currency, "$", StringComparison.Ordinal))
+                {
+                    payload["p_currency"] = "$";
+                }
                 res = await RpcAsync<TicketEnvelope>("mhplay_create_ticket", payload);
             }
             else
@@ -390,6 +412,10 @@ namespace MHplayTaquilla
                 var payload = new Dictionary<string, object>();
                 payload["agency_id"] = agencyId;
                 payload["items"] = items;
+                if (!string.IsNullOrWhiteSpace(currency))
+                {
+                    payload["currency"] = currency;
+                }
                 res = await SendAsync<TicketEnvelope>("POST", "/api/tickets", payload);
             }
 
