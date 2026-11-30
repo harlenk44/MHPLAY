@@ -2,6 +2,8 @@ import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Activity,
   AlertTriangle,
+  Building2,
+  Eye,
   Flame,
   Lock,
   LogOut,
@@ -11,9 +13,13 @@ import {
   ShieldAlert,
   Sliders,
   Trash2,
+  Trophy,
   X,
 } from 'lucide-react';
 import {api} from '../lib/api';
+import {MasterPremiacionApiModule} from './MasterPremiacionApiModule';
+import {MasterSuperbancaMaestraModule} from './MasterSuperbancaMaestraModule';
+import {MasterSuperbancasModule} from './MasterSuperbancasModule';
 import {
   RBAC_PERMISSION_CATALOG,
   ROLE_LABELS,
@@ -31,7 +37,13 @@ import {
   type RbacPermissionRow,
 } from '../shared/animalitos';
 
-type MasterTab = 'monitor' | 'limites' | 'rbac';
+type MasterTab =
+  | 'monitor'
+  | 'limites'
+  | 'premiacion'
+  | 'superbancas'
+  | 'maestras'
+  | 'rbac';
 
 interface MasterAdminWorkspaceProps {
   currentUser: HierarchyNode;
@@ -265,6 +277,21 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
       icon: <ShieldAlert className="h-4 w-4 shrink-0" />,
     },
     {
+      id: 'premiacion',
+      label: 'Premiación y APIs Auto',
+      icon: <Trophy className="h-4 w-4 shrink-0" />,
+    },
+    {
+      id: 'superbancas',
+      label: 'Gestión de Superbancas',
+      icon: <Building2 className="h-4 w-4 shrink-0" />,
+    },
+    {
+      id: 'maestras',
+      label: 'Superbanca Maestra',
+      icon: <Eye className="h-4 w-4 shrink-0" />,
+    },
+    {
       id: 'rbac',
       label: 'Matriz de Permisos (RBAC)',
       icon: <Sliders className="h-4 w-4 shrink-0" />,
@@ -372,6 +399,12 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
                   ? 'Monitor Global de Números Jugados (Riesgo en Tiempo Real)'
                   : activeTab === 'limites'
                   ? 'Gestión de Cupos Especiales y Bloqueos por Número'
+                  : activeTab === 'premiacion'
+                  ? 'Premiación de Sorteos y Automatización por APIs'
+                  : activeTab === 'superbancas'
+                  ? 'Creación y Control Global de Superbancas'
+                  : activeTab === 'maestras'
+                  ? 'Superbanca Maestra (Auditoría Exclusiva de Ventas)'
                   : 'Matriz de Permisos Granulares y Visibilidad (RBAC)'}
               </h1>
             </div>
@@ -795,7 +828,23 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
             </div>
           )}
 
-          {/* TAB 3: MATRIZ RBAC */}
+          {/* TAB 3: PREMIACIÓN DE SORTEOS Y APIS AUTOMÁTICAS */}
+          {activeTab === 'premiacion' && (
+            <MasterPremiacionApiModule
+              products={products}
+              onRefreshWorkspace={onRefreshWorkspace}
+            />
+          )}
+
+          {/* TAB 4: CREACIÓN Y GESTIÓN DE SUPERBANCAS */}
+          {activeTab === 'superbancas' && (
+            <MasterSuperbancasModule onRefreshWorkspace={onRefreshWorkspace} />
+          )}
+
+          {/* TAB 5: SUPERBANCA MAESTRA (SOLO VENTAS) */}
+          {activeTab === 'maestras' && <MasterSuperbancaMaestraModule />}
+
+          {/* TAB 6: MATRIZ RBAC */}
           {activeTab === 'rbac' && (
             <div className="space-y-5">
               <div className="glass-surface rounded-xl border border-white/10 p-4">

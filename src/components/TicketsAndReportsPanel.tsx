@@ -1,12 +1,16 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
+  Award,
   Ban,
+  BarChart3,
   CheckCircle2,
   Download,
   Eye,
+  Grid2x2,
   Printer,
   RefreshCw,
   Search,
+  Ticket as TicketIcon,
   X,
 } from 'lucide-react';
 import {api} from '../lib/api';
@@ -17,25 +21,31 @@ import {
   formatDrawTime12h,
   formatMoney,
   getLocalTodayISO,
+  type DrawResult,
   type EffectivePermissions,
   type HierarchyNode,
+  type LotteryProduct,
   type PrinterSettings,
+  type ProductReportRow,
   type SalesReportResponse,
   type Ticket,
   type TicketStatus,
 } from '../shared/animalitos';
 import {ThermalReceipt} from './ThermalReceipt';
 
-type ReportTab =
-  | 'ventas'
-  | 'vendidos'
-  | 'pendiente'
-  | 'premiado'
-  | 'pagado'
-  | 'anulado';
+export type ReportCategorySection =
+  | 'ventas_general'
+  | 'ventas_productos'
+  | 'tickets'
+  | 'resultados';
+
+type TicketFilterTab = 'vendidos' | 'premiado' | 'pendiente' | 'pagado' | 'anulado';
 
 interface TicketsAndReportsPanelProps {
   mode?: 'banca' | 'taquilla';
+  section?: ReportCategorySection;
+  onSectionChange?: (section: ReportCategorySection) => void;
+  products?: LotteryProduct[];
   permissions?: EffectivePermissions;
   printerSettings: PrinterSettings;
   onPrintTicket: (ticket: Ticket) => void;
@@ -50,46 +60,89 @@ const STATUS_TEXT_COLOR: Record<TicketStatus, string> = {
   anulado: 'text-rose-400 font-semibold',
 };
 
+const TICKET_STATUS_TABS: {id: TicketFilterTab; label: string}[] = [
+  {id: 'vendidos', label: 'Tickets Vendidos'},
+  {id: 'premiado', label: 'Tickets Premiados'},
+  {id: 'pendiente', label: 'Tickets Pendientes'},
+  {id: 'pagado', label: 'Tickets Pagados'},
+  {id: 'anulado', label: 'Tickets Anulados'},
+];
+
 export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
   mode = 'banca',
+  section,
+  onSectionChange,
+  products = [],
   permissions = DEFAULT_EFFECTIVE_PERMISSIONS,
   printerSettings,
   onPrintTicket,
   refreshSignal,
 }) => {
-  const [activeTab, setActiveTab] = useState<ReportTab>(
-    mode === 'taquilla' ? 'vendidos' : 'ventas'
+  const [internalSection, setInternalSection] = useState<ReportCategorySection>(
+    mode === 'taquilla' ? 'tickets' : 'ventas_general'
   );
+  const activeSection = section ?? internalSection;
+
+  const setActiveSection = (next: ReportCategorySection) => {
+    if (onSectionChange) {
+      onSectionChange(next);
+    } else {
+      setInternalSection(next);
+    }
+  };
+
+  // Persistent Top Filters: Date range + Cascading Hierarchy
   const [fromDate, setFromDate] = useState(getLocalTodayISO());
   const [toDate, setToDate] = useState(getLocalTodayISO());
-  const [search, setSearch] = useState('');
-  const [report, setReport] = useState<SalesReportResponse | null>(null);
-  const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
-  const [actionMsg, setActionMsg] = useState<string | null>(null);
-
   const [nodes, setNodes] = useState<HierarchyNode[]>([]);
-  const [reportLevelFilter, setReportLevelFilter] = useState<'all' | 'banca' | 'listero' | 'agencia'>('all');
+  const [reportLevelFilter, setReportLevelFilter] = useState<
+    'all' | 'banca' | 'listero' | 'agencia'
+  >('all');
   const [reportBancaId, setReportBancaId] = useState<string>('all');
   const [reportListeroId, setReportListeroId] = useState<string>('all');
   const [reportAgenciaId, setReportAgenciaId] = useState<string>('all');
 
+  // Category 1 (Financial / Sales) state
+  const [report, setReport] = useState<SalesReportResponse | null>(null);
+  const [scopedSalesTickets, setScopedSalesTickets] = useState<Ticket[]>([]);
+  const [productSearch, setProductSearch] = useState('');
+
+  // Category 2 (Tickets) state
+  const [ticketStatusTab, setTicketStatusTab] = useState<TicketFilterTab>('vendidos');
+  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [search, setSearch] = useState('');
+  const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+  // Category 3 (Results) state
+  const [draws, setDraws] = useState<DrawResult[]>([]);
+  const [resultProductId, setResultProductId] = useState<string>('0');
+  const [resultDrawTime, setResultDrawTime] = useState<string>('');
+  const [resultSearch, setResultSearch] = useState('');
+
+  const [loading, setLoading] = useState(false);
+
   useEffect(() => {
-    api.getHierarchy().then((res) => setNodes(res.nodes || [])).catch(() => {});
+    api
+      .getHierarchy()
+      .then((res) => setNodes(res.nodes || []))
+      .catch(() => {});
   }, []);
 
-  const isInSubtree = (targetId: number, rootId: number): boolean => {
-    if (targetId === rootId) return true;
-    let curr = nodes.find((n) => n.id === targetId)?.parent_id ?? null;
-    const visited = new Set<number>();
-    while (curr !== null && !visited.has(curr)) {
-      if (curr === rootId) return true;
-      visited.add(curr);
-      curr = nodes.find((n) => n.id === curr)?.parent_id ?? null;
-    }
-    return false;
-  };
+  const isInSubtree = useCallback(
+    (targetId: number, rootId: number): boolean => {
+      if (targetId === rootId) return true;
+      let curr = nodes.find((n) => n.id === targetId)?.parent_id ?? null;
+      const visited = new Set<number>();
+      while (curr !== null && !visited.has(curr)) {
+        if (curr === rootId) return true;
+        visited.add(curr);
+        curr = nodes.find((n) => n.id === curr)?.parent_id ?? null;
+      }
+      return false;
+    },
+    [nodes]
+  );
 
   const reportBancasOptions = useMemo(() => nodes.filter((n) => n.role === 'banca'), [nodes]);
 
@@ -99,7 +152,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
       if (reportBancaId === 'all') return true;
       return isInSubtree(n.id, Number(reportBancaId));
     });
-  }, [nodes, reportBancaId]);
+  }, [nodes, reportBancaId, isInSubtree]);
 
   const reportAgenciasOptions = useMemo(() => {
     return nodes.filter((n) => {
@@ -112,18 +165,110 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
       }
       return true;
     });
-  }, [nodes, reportBancaId, reportListeroId]);
+  }, [nodes, reportBancaId, reportListeroId, isInSubtree]);
+
+  const activeHierarchyRootId = useMemo<number | null>(() => {
+    if (reportAgenciaId !== 'all') return Number(reportAgenciaId);
+    if (reportListeroId !== 'all') return Number(reportListeroId);
+    if (reportBancaId !== 'all') return Number(reportBancaId);
+    return null;
+  }, [reportAgenciaId, reportListeroId, reportBancaId]);
+
+  const activeHierarchyLabel = useMemo(() => {
+    if (activeHierarchyRootId === null) return 'Toda la red';
+    const node = nodes.find((n) => n.id === activeHierarchyRootId);
+    return node ? `${ROLE_LABELS[node.role]}: ${node.name}` : 'Filtro activo';
+  }, [activeHierarchyRootId, nodes]);
+
+  const ticketMatchesHierarchy = useCallback(
+    (t: Ticket): boolean => {
+      if (mode !== 'banca') return true;
+      if (activeHierarchyRootId !== null) {
+        return isInSubtree(t.agency_id, activeHierarchyRootId);
+      }
+      return true;
+    },
+    [mode, activeHierarchyRootId, isInSubtree]
+  );
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      if (activeSection === 'ventas_general' || activeSection === 'ventas_productos') {
+        const needsScopedTickets =
+          activeSection === 'ventas_productos' && activeHierarchyRootId !== null;
+        const [repRes, tkRes] = await Promise.all([
+          api.getReports(fromDate, toDate),
+          needsScopedTickets
+            ? api.getTickets({status: 'vendidos', from: fromDate, to: toDate})
+            : Promise.resolve(null),
+        ]);
+        setReport(repRes);
+        if (tkRes) {
+          setScopedSalesTickets(tkRes.tickets || []);
+        }
+      } else if (activeSection === 'tickets') {
+        const res = await api.getTickets({
+          status: ticketStatusTab,
+          from: fromDate,
+          to: toDate,
+          search: search.trim() || undefined,
+        });
+        setTickets(res.tickets || []);
+      } else if (activeSection === 'resultados') {
+        const sameDay = fromDate === toDate;
+        const res = await api.getDraws({
+          date: sameDay ? fromDate : '',
+          product_id: Number(resultProductId) || 0,
+        });
+        setDraws(res.draws || []);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [
+    activeSection,
+    activeHierarchyRootId,
+    fromDate,
+    toDate,
+    ticketStatusTab,
+    search,
+    resultProductId,
+  ]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData, refreshSignal]);
+
+  const setPresetRange = (daysBack: number) => {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - daysBack);
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (daysBack === 1) {
+      const y = fmt(start);
+      setFromDate(y);
+      setToDate(y);
+    } else {
+      setFromDate(fmt(start));
+      setToDate(fmt(end));
+    }
+  };
+
+  const resetHierarchyFilters = () => {
+    setReportLevelFilter('all');
+    setReportBancaId('all');
+    setReportListeroId('all');
+    setReportAgenciaId('all');
+  };
 
   const filteredReport = useMemo(() => {
     if (!report) return null;
-    let rootId: number | null = null;
-    if (reportAgenciaId !== 'all') rootId = Number(reportAgenciaId);
-    else if (reportListeroId !== 'all') rootId = Number(reportListeroId);
-    else if (reportBancaId !== 'all') rootId = Number(reportBancaId);
 
     const filteredByNode = report.by_node.filter((row) => {
-      if (rootId !== null) {
-        if (!isInSubtree(row.node_id, rootId)) return false;
+      if (activeHierarchyRootId !== null && !isInSubtree(row.node_id, activeHierarchyRootId)) {
+        return false;
       }
       if (reportLevelFilter !== 'all' && row.role !== reportLevelFilter) {
         return false;
@@ -150,47 +295,103 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
       summary,
       by_node: filteredByNode,
     };
-  }, [report, reportLevelFilter, reportBancaId, reportListeroId, reportAgenciaId, nodes]);
+  }, [report, activeHierarchyRootId, reportLevelFilter, isInSubtree]);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    try {
-      if (activeTab === 'ventas') {
-        const res = await api.getReports(fromDate, toDate);
-        setReport(res);
-      } else {
-        const res = await api.getTickets({
-          status: activeTab,
-          from: fromDate,
-          to: toDate,
-          search: search.trim() || undefined,
+  const productBreakdownRows = useMemo<ProductReportRow[]>(() => {
+    let base: ProductReportRow[] = [];
+    if (activeHierarchyRootId !== null) {
+      const map = new Map<number, ProductReportRow>();
+      for (const p of products) {
+        map.set(p.id, {
+          product_id: p.id,
+          code: p.code,
+          name: p.name,
+          plays_count: 0,
+          gross_sales: 0,
+          prizes_generated: 0,
+          net_balance: 0,
         });
-        setTickets(res.tickets);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [activeTab, fromDate, toDate, search]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData, refreshSignal]);
-
-  const setPresetRange = (daysBack: number) => {
-    const end = new Date();
-    const start = new Date();
-    start.setDate(end.getDate() - daysBack);
-    const fmt = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    if (daysBack === 1) {
-      const y = fmt(start);
-      setFromDate(y);
-      setToDate(y);
+      for (const t of scopedSalesTickets) {
+        if (!ticketMatchesHierarchy(t)) continue;
+        for (const item of t.items) {
+          const existing = map.get(item.product_id) ?? {
+            product_id: item.product_id,
+            code: item.product_code,
+            name: item.product_name,
+            plays_count: 0,
+            gross_sales: 0,
+            prizes_generated: 0,
+            net_balance: 0,
+          };
+          existing.plays_count += 1;
+          existing.gross_sales += item.amount;
+          existing.prizes_generated += item.prize_amount;
+          existing.net_balance = existing.gross_sales - existing.prizes_generated;
+          map.set(item.product_id, existing);
+        }
+      }
+      base = Array.from(map.values()).sort((a, b) => b.gross_sales - a.gross_sales);
     } else {
-      setFromDate(fmt(start));
-      setToDate(fmt(end));
+      base = report?.by_product ?? [];
     }
-  };
+
+    const q = productSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q)
+    );
+  }, [
+    activeHierarchyRootId,
+    products,
+    scopedSalesTickets,
+    ticketMatchesHierarchy,
+    report,
+    productSearch,
+  ]);
+
+  const productTotals = useMemo(() => {
+    return productBreakdownRows.reduce(
+      (acc, p) => {
+        acc.plays += p.plays_count;
+        acc.sales += p.gross_sales;
+        acc.prizes += p.prizes_generated;
+        acc.balance += p.net_balance;
+        return acc;
+      },
+      {plays: 0, sales: 0, prizes: 0, balance: 0}
+    );
+  }, [productBreakdownRows]);
+
+  const filteredTickets = useMemo(() => {
+    return tickets.filter((t) => ticketMatchesHierarchy(t));
+  }, [tickets, ticketMatchesHierarchy]);
+
+  const availableDrawTimesForResults = useMemo(() => {
+    const pid = Number(resultProductId);
+    if (pid > 0) {
+      return products.find((p) => p.id === pid)?.draw_times ?? [];
+    }
+    const set = new Set<string>();
+    for (const p of products) {
+      for (const t of p.draw_times) set.add(t);
+    }
+    return Array.from(set).sort();
+  }, [products, resultProductId]);
+
+  const filteredDraws = useMemo(() => {
+    const q = resultSearch.trim().toLowerCase();
+    return draws.filter((d) => {
+      if (d.draw_date < fromDate || d.draw_date > toDate) return false;
+      if (Number(resultProductId) > 0 && d.product_id !== Number(resultProductId)) return false;
+      if (resultDrawTime && d.draw_time !== resultDrawTime) return false;
+      if (q) {
+        const hay = `${d.product_name} ${d.product_code} ${d.winning_number} ${d.winning_animal}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [draws, fromDate, toDate, resultProductId, resultDrawTime, resultSearch]);
 
   const handlePayTicket = async (ticket: Ticket) => {
     setActionMsg(null);
@@ -218,7 +419,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
     }
   };
 
-  const exportCsv = () => {
+  const exportCsvGeneral = () => {
     if (!filteredReport || !permissions.rep_exportar_csv) return;
     const headers = [
       'Codigo',
@@ -257,145 +458,114 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `reporte-ventas-${fromDate}-a-${toDate}.csv`;
+    a.download = `reporte-ventas-general-${fromDate}-a-${toDate}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
 
-  const tabs: {id: ReportTab; label: string}[] = [
-    {id: 'ventas', label: mode === 'taquilla' ? 'Cuadre de Caja' : 'Reporte de Ventas'},
-    {id: 'vendidos', label: 'Tickets Vendidos'},
-    {id: 'premiado', label: 'Tickets Premiados'},
-    {id: 'pendiente', label: 'Tickets Pendientes'},
-    {id: 'pagado', label: 'Tickets Pagados'},
-    {id: 'anulado', label: 'Anulados'},
-  ];
+  const exportCsvProducts = () => {
+    if (!permissions.rep_exportar_csv) return;
+    const headers = ['Codigo', 'Producto', 'Jugadas', 'Total_Jugado', 'Premios', 'Saldo_Neto'];
+    const rows = productBreakdownRows.map((p) => [
+      p.code,
+      `"${p.name.replace(/"/g, '""')}"`,
+      p.plays_count,
+      p.gross_sales.toFixed(2),
+      p.prizes_generated.toFixed(2),
+      p.net_balance.toFixed(2),
+    ]);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], {type: 'text/csv;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ventas-por-productos-${fromDate}-a-${toDate}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const isFinancialCategory =
+    activeSection === 'ventas_general' || activeSection === 'ventas_productos';
 
   return (
-    <div className="space-y-6">
-      {/* Header & Date Filter Bar */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="font-display text-2xl font-bold text-white">
-            {mode === 'taquilla'
-              ? 'Mis Tickets y Cuadre de Caja'
-              : 'Reportes de Venta y Control de Tickets'}
-          </h2>
-          <p className="mt-1 text-xs text-slate-300">
-            {mode === 'taquilla'
-              ? 'Consulta tus tickets vendidos, premiados por pagar, pendientes, pagados y el balance diario de esta taquilla.'
-              : 'Consulta consolidada por Superbanca, Banca, Listeros y Agencias · Filtrable por estado y rango de fechas.'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141e28] p-1">
-            <button
-              type="button"
-              onClick={() => setPresetRange(0)}
-              className="rounded-md px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:bg-[#283645] hover:text-white"
-            >
-              Hoy
-            </button>
-            <button
-              type="button"
-              onClick={() => setPresetRange(1)}
-              className="rounded-md px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:bg-[#283645] hover:text-white"
-            >
-              Ayer
-            </button>
-            <button
-              type="button"
-              onClick={() => setPresetRange(6)}
-              className="rounded-md px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:bg-[#283645] hover:text-white"
-            >
-              7 días
-            </button>
+    <div className="space-y-5">
+      {/* Barra Superior Fija: Rango de Fechas + Selectores de Jerarquía en Cascada */}
+      <div className="glass-surface space-y-3.5 rounded-xl border border-white/10 p-4">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 className="font-display text-xl font-bold text-white">
+              {mode === 'taquilla'
+                ? 'Mis Tickets y Reportes'
+                : activeSection === 'ventas_general'
+                ? 'Reportes Financieros · Reporte General de Ventas'
+                : activeSection === 'ventas_productos'
+                ? 'Reportes Financieros · Ventas por Productos'
+                : activeSection === 'tickets'
+                ? 'Reporte y Gestión de Tickets'
+                : 'Reporte de Resultados por Sorteo'}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Rango: {fromDate} a {toDate} · Alcance: {activeHierarchyLabel}
+            </p>
           </div>
-          <input
-            type="date"
-            value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
-            className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
-          />
-          <span className="text-xs text-slate-400">a</span>
-          <input
-            type="date"
-            value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
-            className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={loadData}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white whitespace-nowrap"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Actualizar
-          </button>
-        </div>
-      </div>
 
-      {/* Segmented Report Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#141e28] p-1">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                activeTab === tab.id
-                  ? 'bg-[#283645] text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {activeTab === 'ventas' && report && permissions.rep_exportar_csv && (
-          <button
-            type="button"
-            onClick={exportCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Exportar CSV
-          </button>
-        )}
-
-        {activeTab !== 'ventas' && (
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141e28] p-1">
+              <button
+                type="button"
+                onClick={() => setPresetRange(0)}
+                className="rounded-md px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:bg-[#283645] hover:text-white whitespace-nowrap shrink-0"
+              >
+                Hoy
+              </button>
+              <button
+                type="button"
+                onClick={() => setPresetRange(1)}
+                className="rounded-md px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:bg-[#283645] hover:text-white whitespace-nowrap shrink-0"
+              >
+                Ayer
+              </button>
+              <button
+                type="button"
+                onClick={() => setPresetRange(6)}
+                className="rounded-md px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:bg-[#283645] hover:text-white whitespace-nowrap shrink-0"
+              >
+                7 días
+              </button>
+            </div>
             <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar serial, PIN o agencia..."
-              className="w-full rounded-lg border border-white/15 bg-[#0b131b] py-1.5 pr-3 pl-8 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
             />
+            <span className="text-xs text-slate-400">a</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={loadData}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Actualizar
+            </button>
           </div>
-        )}
-      </div>
-
-      {actionMsg && (
-        <div className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-4 py-2.5 text-xs font-medium text-emerald-100">
-          {actionMsg}
         </div>
-      )}
 
-      {/* TAB 1: SALES REPORT */}
-      {activeTab === 'ventas' && report && filteredReport && (
-        <div className="space-y-6">
-          {/* Cascading Hierarchy Filters for Reports */}
-          {mode === 'banca' && (
-            <div className="glass-surface flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 p-3.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-slate-300">Nivel/Vista:</span>
+        {/* Selectores de Jerarquía en Cascada (en modo banca) + Selector Rápido de las 3 Categorías */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+          {mode === 'banca' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {activeSection === 'ventas_general' && (
                 <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141e28] p-0.5 text-xs">
                   {(
                     [
@@ -409,7 +579,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                       key={tab.id}
                       type="button"
                       onClick={() => setReportLevelFilter(tab.id)}
-                      className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                      className={`rounded-md px-2.5 py-1 font-semibold transition-colors whitespace-nowrap shrink-0 ${
                         reportLevelFilter === tab.id
                           ? 'bg-[#283645] text-white'
                           : 'text-slate-400 hover:text-white'
@@ -419,355 +589,720 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                     </button>
                   ))}
                 </div>
+              )}
 
-                <select
-                  value={reportBancaId}
-                  onChange={(e) => {
-                    setReportBancaId(e.target.value);
-                    setReportListeroId('all');
-                    setReportAgenciaId('all');
-                  }}
-                  className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              <select
+                value={reportBancaId}
+                onChange={(e) => {
+                  setReportBancaId(e.target.value);
+                  setReportListeroId('all');
+                  setReportAgenciaId('all');
+                }}
+                className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              >
+                <option value="all">Todas las Bancas</option>
+                {reportBancasOptions.map((b) => (
+                  <option key={b.id} value={String(b.id)}>
+                    Banca: {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={reportListeroId}
+                onChange={(e) => {
+                  setReportListeroId(e.target.value);
+                  setReportAgenciaId('all');
+                }}
+                className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              >
+                <option value="all">Todos los Listeros</option>
+                {reportListerosOptions.map((l) => (
+                  <option key={l.id} value={String(l.id)}>
+                    Listero: {l.name} ({l.code})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={reportAgenciaId}
+                onChange={(e) => setReportAgenciaId(e.target.value)}
+                className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              >
+                <option value="all">Todas las Agencias</option>
+                {reportAgenciasOptions.map((a) => (
+                  <option key={a.id} value={String(a.id)}>
+                    Agencia: {a.name} ({a.code})
+                  </option>
+                ))}
+              </select>
+
+              {(reportBancaId !== 'all' ||
+                reportListeroId !== 'all' ||
+                reportAgenciaId !== 'all' ||
+                reportLevelFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={resetHierarchyFilters}
+                  className="rounded-lg border border-white/15 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-white/[0.1] hover:text-white whitespace-nowrap shrink-0"
                 >
-                  <option value="all">Todas las Bancas</option>
-                  {reportBancasOptions.map((b) => (
-                    <option key={b.id} value={String(b.id)}>
-                      Banca: {b.name} ({b.code})
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={reportListeroId}
-                  onChange={(e) => {
-                    setReportListeroId(e.target.value);
-                    setReportAgenciaId('all');
-                  }}
-                  className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
-                >
-                  <option value="all">Todos los Listeros</option>
-                  {reportListerosOptions.map((l) => (
-                    <option key={l.id} value={String(l.id)}>
-                      Listero: {l.name} ({l.code})
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={reportAgenciaId}
-                  onChange={(e) => setReportAgenciaId(e.target.value)}
-                  className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
-                >
-                  <option value="all">Todas las Agencias</option>
-                  {reportAgenciasOptions.map((a) => (
-                    <option key={a.id} value={String(a.id)}>
-                      Agencia: {a.name} ({a.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="text-xs text-slate-400 tabular-nums">
-                Mostrando {filteredReport.by_node.length} registros consolidados
-              </div>
+                  Limpiar jerarquía
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="text-xs font-medium text-slate-400">
+              Categoría de Reporte
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
-            <div className="kpi-glow rounded-xl border border-white/10 p-4">
-              <div className="text-xs text-slate-300">Ventas Brutas</div>
-              <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
-                {formatMoney(filteredReport.summary.gross_sales)}
-              </div>
-              <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                {filteredReport.summary.tickets_sold} tickets vendidos
-              </div>
+          {/* Selector Rápido de las 3 Categorías */}
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#141e28] p-1">
+            <button
+              type="button"
+              onClick={() =>
+                setActiveSection(
+                  activeSection === 'ventas_productos' ? 'ventas_productos' : 'ventas_general'
+                )
+              }
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                isFinancialCategory
+                  ? 'bg-emerald-600/85 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              Financieros / Ventas
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('tickets')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeSection === 'tickets'
+                  ? 'bg-emerald-600/85 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <TicketIcon className="h-3.5 w-3.5" />
+              Reporte de Tickets
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('resultados')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeSection === 'resultados'
+                  ? 'bg-emerald-600/85 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Award className="h-3.5 w-3.5" />
+              Reporte de Resultados
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {actionMsg && (
+        <div className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-4 py-2.5 text-xs font-medium text-emerald-100">
+          {actionMsg}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* CATEGORÍA 1: REPORTES FINANCIEROS / VENTAS                            */}
+      {/* ===================================================================== */}
+      {isFinancialCategory && (
+        <div className="space-y-5">
+          {/* Sub-vistas de Categoría 1 + Exportar CSV */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141e28] p-1">
+              <button
+                type="button"
+                onClick={() => setActiveSection('ventas_general')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  activeSection === 'ventas_general'
+                    ? 'bg-[#283645] text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                {mode === 'taquilla' ? 'Cuadre de Caja' : 'Reporte General de Ventas'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSection('ventas_productos')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  activeSection === 'ventas_productos'
+                    ? 'bg-[#283645] text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Grid2x2 className="h-3.5 w-3.5" />
+                Ventas por Productos
+              </button>
             </div>
-            {permissions.rep_ver_comisiones && (
-              <div className="kpi-glow rounded-xl border border-white/10 p-4">
-                <div className="text-xs text-slate-300">Comisiones</div>
-                <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
-                  {formatMoney(filteredReport.summary.total_commission)}
-                </div>
-                <div className="mt-1 text-[11px] text-slate-400">Comisión de red</div>
-              </div>
+
+            {activeSection === 'ventas_general' && report && permissions.rep_exportar_csv && (
+              <button
+                type="button"
+                onClick={exportCsvGeneral}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Exportar CSV
+              </button>
             )}
-            <div className="kpi-glow rounded-xl border border-white/10 p-4">
-              <div className="text-xs text-slate-300">Premios Generados</div>
-              <div className="mt-1 font-mono text-lg font-bold text-amber-300 tabular-nums">
-                {formatMoney(filteredReport.summary.prizes_generated)}
-              </div>
-              <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                {filteredReport.summary.tickets_won} tickets ganadores
-              </div>
-            </div>
-            <div className="kpi-glow rounded-xl border border-white/10 p-4">
-              <div className="text-xs text-slate-300">Premios Pagados</div>
-              <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
-                {formatMoney(filteredReport.summary.prizes_paid)}
-              </div>
-              <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                {filteredReport.summary.tickets_paid} pagados
-              </div>
-            </div>
-            <div className="kpi-glow rounded-xl border border-white/10 p-4">
-              <div className="text-xs text-slate-300">Premios Por Pagar</div>
-              <div className="mt-1 font-mono text-lg font-bold text-rose-400 tabular-nums">
-                {formatMoney(filteredReport.summary.prizes_unpaid)}
-              </div>
-              <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                {filteredReport.summary.tickets_pending} pendientes de sorteo
-              </div>
-            </div>
-            {permissions.rep_ver_utilidad && (
-              <div className="kpi-glow rounded-xl border border-white/10 p-4">
-                <div className="text-xs text-slate-300">Utilidad Neta</div>
-                <div
-                  className={`mt-1 font-mono text-lg font-bold tabular-nums ${
-                    filteredReport.summary.net_profit >= 0 ? 'text-emerald-300' : 'text-rose-400'
-                  }`}
-                >
-                  {formatMoney(filteredReport.summary.net_profit)}
+
+            {activeSection === 'ventas_productos' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-56">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={productSearch}
+                    onChange={(e) => setProductSearch(e.target.value)}
+                    placeholder="Filtrar producto o código..."
+                    className="w-full rounded-lg border border-white/15 bg-[#0b131b] py-1.5 pr-3 pl-8 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+                  />
                 </div>
-                <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                  {filteredReport.summary.tickets_voided} anulados
-                </div>
+                {permissions.rep_exportar_csv && (
+                  <button
+                    type="button"
+                    onClick={exportCsvProducts}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Exportar CSV
+                  </button>
+                )}
               </div>
             )}
           </div>
 
-          {/* Breakdown by Hierarchy (Banca / Admin only) */}
-          {mode === 'banca' && (
-            <div className="space-y-2">
-              <h3 className="font-display text-sm font-bold text-white">
-                Consolidado por Estructura (Superbanca · Bancas · Listeros · Agencias)
-              </h3>
+          {/* Sub-vista 1A: Reporte General de Ventas */}
+          {activeSection === 'ventas_general' && filteredReport && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
+                <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                  <div className="text-xs text-slate-300">Ventas Brutas</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
+                    {formatMoney(filteredReport.summary.gross_sales)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
+                    {filteredReport.summary.tickets_sold} tickets vendidos
+                  </div>
+                </div>
+                {permissions.rep_ver_comisiones && (
+                  <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                    <div className="text-xs text-slate-300">Comisiones</div>
+                    <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
+                      {formatMoney(filteredReport.summary.total_commission)}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-400">Comisión de red</div>
+                  </div>
+                )}
+                <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                  <div className="text-xs text-slate-300">Premios Generados</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-amber-300 tabular-nums">
+                    {formatMoney(filteredReport.summary.prizes_generated)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
+                    {filteredReport.summary.tickets_won} tickets ganadores
+                  </div>
+                </div>
+                <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                  <div className="text-xs text-slate-300">Premios Pagados</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
+                    {formatMoney(filteredReport.summary.prizes_paid)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
+                    {filteredReport.summary.tickets_paid} pagados
+                  </div>
+                </div>
+                <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                  <div className="text-xs text-slate-300">Premios Por Pagar</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-rose-400 tabular-nums">
+                    {formatMoney(filteredReport.summary.prizes_unpaid)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
+                    {filteredReport.summary.tickets_pending} pendientes de sorteo
+                  </div>
+                </div>
+                {permissions.rep_ver_utilidad && (
+                  <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                    <div className="text-xs text-slate-300">Utilidad Neta</div>
+                    <div
+                      className={`mt-1 font-mono text-lg font-bold tabular-nums ${
+                        filteredReport.summary.net_profit >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                      }`}
+                    >
+                      {formatMoney(filteredReport.summary.net_profit)}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-400 tabular-nums">
+                      {filteredReport.summary.tickets_voided} anulados
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {mode === 'banca' && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display text-sm font-bold text-white">
+                      Consolidado por Estructura (Superbanca · Bancas · Listeros · Agencias)
+                    </h3>
+                    <span className="font-mono text-xs text-slate-400 tabular-nums">
+                      {filteredReport.by_node.length} registros
+                    </span>
+                  </div>
+                  <div className="glass-surface overflow-x-auto rounded-xl border border-white/10">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-white/10 bg-white/[0.04] font-semibold text-slate-300">
+                        <tr>
+                          <th className="px-4 py-3.5">Cuenta / Nivel</th>
+                          <th className="px-4 py-3.5 text-right">Vendidos</th>
+                          <th className="px-4 py-3.5 text-right">Pend.</th>
+                          <th className="px-4 py-3.5 text-right">Prem.</th>
+                          <th className="px-4 py-3.5 text-right">Pagados</th>
+                          <th className="px-4 py-3.5 text-right">Venta Bruta</th>
+                          {permissions.rep_ver_comisiones && (
+                            <th className="px-4 py-3.5 text-right">Comisión</th>
+                          )}
+                          <th className="px-4 py-3.5 text-right">Premios</th>
+                          {permissions.rep_ver_utilidad && (
+                            <th className="px-4 py-3.5 text-right">Balance Neto</th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.08] font-mono tabular-nums">
+                        {filteredReport.by_node.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={
+                                7 +
+                                (permissions.rep_ver_comisiones ? 1 : 0) +
+                                (permissions.rep_ver_utilidad ? 1 : 0)
+                              }
+                              className="px-4 py-8 text-center font-sans text-slate-400"
+                            >
+                              No hay registros para la jerarquía seleccionada.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredReport.by_node.map((row) => (
+                            <tr key={row.node_id} className="transition-colors hover:bg-white/[0.03]">
+                              <td className="px-4 py-3.5 font-sans">
+                                <div className="font-semibold text-white">{row.name}</div>
+                                <div className="text-[11px] text-slate-400">
+                                  {row.code} · {ROLE_LABELS[row.role]} ({row.commission_pct}%)
+                                </div>
+                              </td>
+                              <td className="px-4 py-3.5 text-right text-slate-200">
+                                {row.tickets_sold}
+                              </td>
+                              <td className="px-4 py-3.5 text-right text-amber-300">
+                                {row.tickets_pending}
+                              </td>
+                              <td className="px-4 py-3.5 text-right text-emerald-300">
+                                {row.tickets_won}
+                              </td>
+                              <td className="px-4 py-3.5 text-right text-slate-200">
+                                {row.tickets_paid}
+                              </td>
+                              <td className="px-4 py-3.5 text-right font-semibold text-white">
+                                {formatMoney(row.gross_sales)}
+                              </td>
+                              {permissions.rep_ver_comisiones && (
+                                <td className="px-4 py-3.5 text-right text-slate-300">
+                                  {formatMoney(row.commission_amount)}
+                                </td>
+                              )}
+                              <td className="px-4 py-3.5 text-right text-amber-300">
+                                {formatMoney(row.prizes_generated)}
+                              </td>
+                              {permissions.rep_ver_utilidad && (
+                                <td
+                                  className={`px-4 py-3.5 text-right font-bold ${
+                                    row.net_balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                                  }`}
+                                >
+                                  {formatMoney(row.net_balance)}
+                                </td>
+                              )}
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Sub-vista 1B: Ventas por Productos */}
+          {activeSection === 'ventas_productos' && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                  <div className="text-xs text-slate-300">Productos con Movimiento</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
+                    {productBreakdownRows.filter((p) => p.plays_count > 0).length} /{' '}
+                    {productBreakdownRows.length}
+                  </div>
+                </div>
+                <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                  <div className="text-xs text-slate-300">Total Jugadas</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
+                    {productTotals.plays}
+                  </div>
+                </div>
+                <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                  <div className="text-xs text-slate-300">Total Apostado</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums">
+                    {formatMoney(productTotals.sales)}
+                  </div>
+                </div>
+                <div className="kpi-glow rounded-xl border border-white/10 p-4">
+                  <div className="text-xs text-slate-300">Saldo Neto Productos</div>
+                  <div
+                    className={`mt-1 font-mono text-lg font-bold tabular-nums ${
+                      productTotals.balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                    }`}
+                  >
+                    {formatMoney(productTotals.balance)}
+                  </div>
+                </div>
+              </div>
+
               <div className="glass-surface overflow-x-auto rounded-xl border border-white/10">
+                <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-3">
+                  <h3 className="font-display text-sm font-bold text-white">
+                    Desglose de Ventas y Premios por Lotería / Producto
+                  </h3>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    {productBreakdownRows.length} productos
+                  </span>
+                </div>
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-white/10 bg-white/[0.04] font-semibold text-slate-300">
                     <tr>
-                      <th className="px-4 py-3.5">Cuenta / Nivel</th>
-                      <th className="px-4 py-3.5 text-right">Vendidos</th>
-                      <th className="px-4 py-3.5 text-right">Pend.</th>
-                      <th className="px-4 py-3.5 text-right">Prem.</th>
-                      <th className="px-4 py-3.5 text-right">Pagados</th>
-                      <th className="px-4 py-3.5 text-right">Venta Bruta</th>
-                      {permissions.rep_ver_comisiones && (
-                        <th className="px-4 py-3.5 text-right">Comisión</th>
-                      )}
-                      <th className="px-4 py-3.5 text-right">Premios</th>
-                      {permissions.rep_ver_utilidad && (
-                        <th className="px-4 py-3.5 text-right">Balance Neto</th>
-                      )}
+                      <th className="px-4 py-3.5">Producto / Lotería</th>
+                      <th className="px-4 py-3.5 text-right">Jugadas</th>
+                      <th className="px-4 py-3.5 text-right">Total Jugado</th>
+                      <th className="px-4 py-3.5 text-right">% Participación</th>
+                      <th className="px-4 py-3.5 text-right">Premios Generados</th>
+                      <th className="px-4 py-3.5 text-right">Saldo Producto</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.08] font-mono tabular-nums">
-                    {filteredReport.by_node.length === 0 ? (
+                    {loading ? (
                       <tr>
-                        <td
-                          colSpan={7 + (permissions.rep_ver_comisiones ? 1 : 0) + (permissions.rep_ver_utilidad ? 1 : 0)}
-                          className="px-4 py-8 text-center text-slate-400 font-sans"
-                        >
-                          No hay registros para la jerarquía seleccionada.
+                        <td colSpan={6} className="px-4 py-8 text-center font-sans text-slate-400">
+                          Calculando ventas por producto...
+                        </td>
+                      </tr>
+                    ) : productBreakdownRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center font-sans text-slate-400">
+                          No hay productos registrados para los filtros aplicados.
                         </td>
                       </tr>
                     ) : (
-                      filteredReport.by_node.map((row) => (
-                        <tr key={row.node_id} className="transition-colors hover:bg-white/[0.03]">
-                          <td className="px-4 py-3.5 font-sans">
-                            <div className="font-semibold text-white">{row.name}</div>
-                            <div className="text-[11px] text-slate-400">
-                              {row.code} · {ROLE_LABELS[row.role]} ({row.commission_pct}%)
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5 text-right text-slate-200">{row.tickets_sold}</td>
-                          <td className="px-4 py-3.5 text-right text-amber-300">
-                            {row.tickets_pending}
-                          </td>
-                          <td className="px-4 py-3.5 text-right text-emerald-300">
-                            {row.tickets_won}
-                          </td>
-                          <td className="px-4 py-3.5 text-right text-slate-200">{row.tickets_paid}</td>
-                          <td className="px-4 py-3.5 text-right font-semibold text-white">
-                            {formatMoney(row.gross_sales)}
-                          </td>
-                          {permissions.rep_ver_comisiones && (
-                            <td className="px-4 py-3.5 text-right text-slate-300">
-                              {formatMoney(row.commission_amount)}
+                      productBreakdownRows.map((p) => {
+                        const sharePct =
+                          productTotals.sales > 0
+                            ? (p.gross_sales / productTotals.sales) * 100
+                            : 0;
+                        return (
+                          <tr key={p.product_id} className="transition-colors hover:bg-white/[0.03]">
+                            <td className="px-4 py-3.5 font-sans font-semibold text-white">
+                              {p.name}{' '}
+                              <span className="font-mono text-[11px] font-normal text-slate-400">
+                                ({p.code})
+                              </span>
                             </td>
-                          )}
-                          <td className="px-4 py-3.5 text-right text-amber-300">
-                            {formatMoney(row.prizes_generated)}
-                          </td>
-                          {permissions.rep_ver_utilidad && (
+                            <td className="px-4 py-3.5 text-right text-slate-200">{p.plays_count}</td>
+                            <td className="px-4 py-3.5 text-right font-semibold text-white">
+                              {formatMoney(p.gross_sales)}
+                            </td>
+                            <td className="px-4 py-3.5 text-right text-slate-300">
+                              {sharePct.toFixed(1)}%
+                            </td>
+                            <td className="px-4 py-3.5 text-right text-amber-300">
+                              {formatMoney(p.prizes_generated)}
+                            </td>
                             <td
                               className={`px-4 py-3.5 text-right font-bold ${
-                                row.net_balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                                p.net_balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
                               }`}
                             >
-                              {formatMoney(row.net_balance)}
+                              {formatMoney(p.net_balance)}
                             </td>
-                          )}
-                        </tr>
-                      ))
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
               </div>
             </div>
           )}
+        </div>
+      )}
 
-          {/* Breakdown by Product */}
-          <div className="space-y-2">
-            <h3 className="font-display text-sm font-bold text-white">
-              Ventas y Premios por Producto de Animalitos
-            </h3>
-            <div className="glass-surface overflow-x-auto rounded-xl border border-white/10">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-white/10 bg-white/[0.04] font-semibold text-slate-300">
+      {/* ===================================================================== */}
+      {/* CATEGORÍA 2: REPORTE DE TICKETS                                       */}
+      {/* ===================================================================== */}
+      {activeSection === 'tickets' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#141e28] p-1">
+              {TICKET_STATUS_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setTicketStatusTab(tab.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    ticketStatusTab === tab.id
+                      ? 'bg-[#283645] text-white shadow-xs'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar serial, PIN o agencia..."
+                className="w-full rounded-lg border border-white/15 bg-[#0b131b] py-1.5 pr-3 pl-8 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="glass-surface overflow-x-auto rounded-xl border border-white/10">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-white/10 bg-white/[0.04] font-semibold text-slate-300">
+                <tr>
+                  <th className="px-4 py-3.5">Serial / PIN</th>
+                  <th className="px-4 py-3.5">Fecha / Agencia</th>
+                  <th className="px-4 py-3.5">Resumen Jugadas</th>
+                  <th className="px-4 py-3.5 text-right">Apostado</th>
+                  <th className="px-4 py-3.5 text-right">Premio</th>
+                  <th className="px-4 py-3.5">Estado</th>
+                  <th className="px-4 py-3.5 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.08]">
+                {loading ? (
                   <tr>
-                    <th className="px-4 py-3.5">Producto</th>
-                    <th className="px-4 py-3.5 text-right">Jugadas</th>
-                    <th className="px-4 py-3.5 text-right">Total Jugado</th>
-                    <th className="px-4 py-3.5 text-right">Premios</th>
-                    <th className="px-4 py-3.5 text-right">Saldo Producto</th>
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                      Consultando tickets...
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.08] font-mono tabular-nums">
-                  {filteredReport.by_product.map((p) => (
-                    <tr key={p.product_id} className="transition-colors hover:bg-white/[0.03]">
-                      <td className="px-4 py-3.5 font-sans font-semibold text-white">
-                        {p.name}{' '}
-                        <span className="font-mono text-[11px] font-normal text-slate-400">
-                          ({p.code})
-                        </span>
+                ) : filteredTickets.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-400">
+                      No se encontraron tickets en esta categoría para las fechas y jerarquía seleccionadas.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredTickets.map((t) => (
+                    <tr key={t.id} className="transition-colors hover:bg-white/[0.03]">
+                      <td className="px-4 py-3.5 font-mono tabular-nums">
+                        <div className="font-bold text-white">{t.serial}</div>
+                        <div className="text-[11px] text-slate-400">PIN {t.verification_code}</div>
                       </td>
-                      <td className="px-4 py-3.5 text-right text-slate-200">{p.plays_count}</td>
-                      <td className="px-4 py-3.5 text-right font-semibold text-white">
-                        {formatMoney(p.gross_sales)}
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold text-white">{t.agency_name}</div>
+                        <div className="font-mono text-[11px] text-slate-400 tabular-nums">
+                          {t.created_at.slice(0, 16)}
+                        </div>
                       </td>
-                      <td className="px-4 py-3.5 text-right text-amber-300">
-                        {formatMoney(p.prizes_generated)}
+                      <td className="max-w-xs px-4 py-3.5 text-slate-300">
+                        <div className="truncate">
+                          {t.items.length} jugada{t.items.length === 1 ? '' : 's'}:{' '}
+                          {t.items
+                            .slice(0, 3)
+                            .map(
+                              (i) =>
+                                `${i.product_code} #${i.animal_number} (${formatDrawTime12h(
+                                  i.draw_time
+                                )})`
+                            )
+                            .join(', ')}
+                          {t.items.length > 3 ? ` +${t.items.length - 3}` : ''}
+                        </div>
                       </td>
-                      <td
-                        className={`px-4 py-3.5 text-right font-bold ${
-                          p.net_balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
-                        }`}
-                      >
-                        {formatMoney(p.net_balance)}
+                      <td className="px-4 py-3.5 text-right font-mono font-semibold text-white tabular-nums">
+                        {formatMoney(t.total_amount, t.currency)}
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-mono font-bold text-emerald-300 tabular-nums">
+                        {t.total_prize > 0 ? formatMoney(t.total_prize, t.currency) : '—'}
+                      </td>
+                      <td className={`px-4 py-3.5 ${STATUS_TEXT_COLOR[t.status]}`}>
+                        <div>{STATUS_LABELS[t.status]}</div>
+                        {t.paid_at && (
+                          <div className="font-mono text-[10px] font-normal text-slate-400">
+                            {t.paid_at.slice(0, 16)}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTicket(t)}
+                            className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 font-medium text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white whitespace-nowrap shrink-0"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            Ver
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onPrintTicket(t)}
+                            className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 font-medium text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white whitespace-nowrap shrink-0"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            Imprimir
+                          </button>
+                          {t.status === 'premiado' && permissions.act_pagar_ticket && (
+                            <button
+                              type="button"
+                              onClick={() => handlePayTicket(t)}
+                              className="btn-emerald inline-flex items-center gap-1 rounded-md border border-emerald-400/30 px-2.5 py-1 font-semibold text-white whitespace-nowrap shrink-0"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Pagar
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
-      {/* TABS 2-6: TICKET LISTS */}
-      {activeTab !== 'ventas' && (
-        <div className="glass-surface overflow-x-auto rounded-xl border border-white/10">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-white/10 bg-white/[0.04] font-semibold text-slate-300">
-              <tr>
-                <th className="px-4 py-3.5">Serial / PIN</th>
-                <th className="px-4 py-3.5">Fecha / Agencia</th>
-                <th className="px-4 py-3.5">Resumen Jugadas</th>
-                <th className="px-4 py-3.5 text-right">Apostado</th>
-                <th className="px-4 py-3.5 text-right">Premio</th>
-                <th className="px-4 py-3.5">Estado</th>
-                <th className="px-4 py-3.5 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.08]">
-              {loading ? (
+      {/* ===================================================================== */}
+      {/* CATEGORÍA 3: REPORTE DE RESULTADOS                                    */}
+      {/* ===================================================================== */}
+      {activeSection === 'resultados' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={resultProductId}
+                onChange={(e) => {
+                  setResultProductId(e.target.value);
+                  setResultDrawTime('');
+                }}
+                className="rounded-lg border border-white/15 bg-[#0b131b] px-3 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              >
+                <option value="0">Todos los Productos</option>
+                {products.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {p.name} ({p.code})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={resultDrawTime}
+                onChange={(e) => setResultDrawTime(e.target.value)}
+                className="rounded-lg border border-white/15 bg-[#0b131b] px-3 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              >
+                <option value="">Todos los Horarios</option>
+                {availableDrawTimesForResults.map((t) => (
+                  <option key={t} value={t}>
+                    {formatDrawTime12h(t)} ({t})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={resultSearch}
+                onChange={(e) => setResultSearch(e.target.value)}
+                placeholder="Buscar número o animalito..."
+                className="w-full rounded-lg border border-white/15 bg-[#0b131b] py-1.5 pr-3 pl-8 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="glass-surface overflow-x-auto rounded-xl border border-white/10">
+            <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-3">
+              <h3 className="font-display text-sm font-bold text-white">
+                Resultados Ganadores por Horario y Producto
+              </h3>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                {filteredDraws.length} sorteos
+              </span>
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-white/10 bg-white/[0.04] font-semibold text-slate-300">
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                    Consultando tickets...
-                  </td>
+                  <th className="px-4 py-3.5">Fecha / Hora</th>
+                  <th className="px-4 py-3.5">Producto / Lotería</th>
+                  <th className="px-4 py-3.5">Número / Animalito Ganador</th>
+                  <th className="px-4 py-3.5 text-right">Tickets Ganadores</th>
+                  <th className="px-4 py-3.5 text-right">Total Premios</th>
+                  <th className="px-4 py-3.5">Publicado por</th>
                 </tr>
-              ) : tickets.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-400">
-                    No se encontraron tickets en esta categoría para las fechas seleccionadas.
-                  </td>
-                </tr>
-              ) : (
-                tickets.map((t) => (
-                  <tr key={t.id} className="transition-colors hover:bg-white/[0.03]">
-                    <td className="px-4 py-3.5 font-mono tabular-nums">
-                      <div className="font-bold text-white">{t.serial}</div>
-                      <div className="text-[11px] text-slate-400">PIN {t.verification_code}</div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="font-semibold text-white">{t.agency_name}</div>
-                      <div className="font-mono text-[11px] text-slate-400 tabular-nums">
-                        {t.created_at.slice(0, 16)}
-                      </div>
-                    </td>
-                    <td className="max-w-xs px-4 py-3.5 text-slate-300">
-                      <div className="truncate">
-                        {t.items.length} jugada{t.items.length === 1 ? '' : 's'}:{' '}
-                        {t.items
-                          .slice(0, 3)
-                          .map(
-                            (i) =>
-                              `${i.product_code} #${i.animal_number} (${formatDrawTime12h(i.draw_time)})`
-                          )
-                          .join(', ')}
-                        {t.items.length > 3 ? ` +${t.items.length - 3}` : ''}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 text-right font-mono font-semibold text-white tabular-nums">
-                      {formatMoney(t.total_amount, t.currency)}
-                    </td>
-                    <td className="px-4 py-3.5 text-right font-mono font-bold text-emerald-300 tabular-nums">
-                      {t.total_prize > 0 ? formatMoney(t.total_prize, t.currency) : '—'}
-                    </td>
-                    <td className={`px-4 py-3.5 ${STATUS_TEXT_COLOR[t.status]}`}>
-                      <div>{STATUS_LABELS[t.status]}</div>
-                      {t.paid_at && (
-                        <div className="font-mono text-[10px] font-normal text-slate-400">
-                          {t.paid_at.slice(0, 16)}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTicket(t)}
-                          className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 font-medium text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          Ver
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onPrintTicket(t)}
-                          className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 font-medium text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white"
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          Imprimir
-                        </button>
-                        {t.status === 'premiado' && permissions.act_pagar_ticket && (
-                          <button
-                            type="button"
-                            onClick={() => handlePayTicket(t)}
-                            className="btn-emerald inline-flex items-center gap-1 rounded-md border border-emerald-400/30 px-2.5 py-1 font-semibold text-white whitespace-nowrap"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Pagar
-                          </button>
-                        )}
-                      </div>
+              </thead>
+              <tbody className="divide-y divide-white/[0.08]">
+                {loading ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                      Consultando resultados oficiales...
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : filteredDraws.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-400">
+                      No hay resultados ganadores publicados para el rango de fechas y filtros seleccionados.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredDraws.map((d) => (
+                    <tr key={d.id} className="transition-colors hover:bg-white/[0.03]">
+                      <td className="px-4 py-3.5 font-mono text-slate-200 tabular-nums whitespace-nowrap">
+                        {d.draw_date} · {formatDrawTime12h(d.draw_time)}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span className="font-semibold text-white">{d.product_name}</span>{' '}
+                        <span className="font-mono text-[11px] text-slate-400">
+                          ({d.product_code})
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-sm font-bold text-emerald-300 tabular-nums">
+                        #{d.winning_number} {d.winning_animal}
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-mono font-semibold text-white tabular-nums">
+                        {d.winning_tickets_count}
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-mono font-bold text-amber-300 tabular-nums">
+                        {formatMoney(d.total_payout)}
+                      </td>
+                      <td className="px-4 py-3.5 text-slate-300">{d.published_by_name}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

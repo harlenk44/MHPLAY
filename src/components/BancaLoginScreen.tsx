@@ -5,7 +5,6 @@ import type {HierarchyNode} from '../shared/animalitos';
 
 interface BancaLoginScreenProps {
   needsSetup: boolean;
-  needsMasterSetup?: boolean;
   schemaMissing?: boolean;
   onRetryStatus?: () => void;
   onAuthenticated: (user: HierarchyNode) => void;
@@ -13,14 +12,10 @@ interface BancaLoginScreenProps {
 
 export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
   needsSetup,
-  needsMasterSetup = false,
   schemaMissing = false,
   onRetryStatus,
   onAuthenticated,
 }) => {
-  const [masterMode, setMasterMode] = useState<boolean>(() =>
-    typeof window !== 'undefined' && window.location.hash === '#master'
-  );
   const [superbancaName, setSuperbancaName] = useState('Superbanca Principal');
   const [username, setUsername] = useState(needsSetup ? 'superbanca' : '');
   const [password, setPassword] = useState('');
@@ -62,34 +57,11 @@ export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
     setError(null);
     setLoading(true);
     try {
-      const res = await api.login(username, password, masterMode ? 'master' : 'banca');
+      const res = await api.login(username, password, 'banca');
       setAuthToken(res.token);
       onAuthenticated(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Credenciales inválidas.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleMasterSetup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (password.length < 6) {
-      setError('La contraseña Máster debe tener al menos 6 caracteres.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError('Las contraseñas no coinciden.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await api.setupMasterAdmin({username, password});
-      setAuthToken(res.token);
-      onAuthenticated(res.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al registrar credencial Máster.');
+      setError(err instanceof Error ? err.message : 'Usuario o contraseña incorrectos.');
     } finally {
       setLoading(false);
     }
@@ -161,100 +133,6 @@ export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
                     )}
                   </div>
                 </div>
-              ) : masterMode ? (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-rose-300">
-                      <ShieldCheck className="h-5 w-5" />
-                      <h2 className="font-display text-lg font-bold text-white">
-                        {needsMasterSetup
-                          ? 'Activar Credencial Máster (Única Vez)'
-                          : 'Consola Oculta · Máster Admin'}
-                      </h2>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMasterMode(false);
-                        setError(null);
-                      }}
-                      className="text-[11px] text-slate-400 hover:text-white"
-                    >
-                      Volver
-                    </button>
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                    {needsMasterSetup
-                      ? 'Registra la credencial exclusiva ROLE_MASTER_ADMIN. Esta cuenta permanecerá oculta de la jerarquía normal.'
-                      : 'Acceso exclusivo de Monitoreo Global de Riesgos, Límites por Número y Matriz RBAC.'}
-                  </p>
-
-                  <form
-                    onSubmit={needsMasterSetup ? handleMasterSetup : handleLogin}
-                    className="mt-5 space-y-4"
-                  >
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-200">
-                        Usuario Máster
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        autoFocus
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                        placeholder="Ej. master_risk"
-                        className="mt-1 w-full rounded-lg border border-rose-500/30 bg-[#0b131b] px-3.5 py-2.5 font-mono text-sm text-white placeholder:text-slate-500 focus:border-rose-400 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-200">
-                        Contraseña
-                      </label>
-                      <input
-                        type="password"
-                        required
-                        minLength={6}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Mínimo 6 caracteres"
-                        className="mt-1 w-full rounded-lg border border-rose-500/30 bg-[#0b131b] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-rose-400 focus:outline-none"
-                      />
-                    </div>
-                    {needsMasterSetup && (
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-200">
-                          Confirmar contraseña
-                        </label>
-                        <input
-                          type="password"
-                          required
-                          minLength={6}
-                          value={confirmPassword}
-                          onChange={(e) => setConfirmPassword(e.target.value)}
-                          placeholder="Repite la contraseña"
-                          className="mt-1 w-full rounded-lg border border-rose-500/30 bg-[#0b131b] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-rose-400 focus:outline-none"
-                        />
-                      </div>
-                    )}
-                    {error && (
-                      <div className="rounded-lg border border-red-400/30 bg-red-500/15 px-3.5 py-2.5 text-xs font-medium text-red-200">
-                        {error}
-                      </div>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={loading}
-                      className="w-full rounded-lg border border-rose-400/35 bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition-all hover:bg-rose-500 disabled:opacity-60"
-                    >
-                      {loading
-                        ? 'Verificando...'
-                        : needsMasterSetup
-                        ? 'Crear Cuenta Máster Oculta'
-                        : 'Entrar a Consola Máster'}
-                    </button>
-                  </form>
-                </>
               ) : needsSetup ? (
                 <>
                   <div className="flex items-center gap-2.5 text-white">
@@ -418,23 +296,6 @@ export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
                     </button>
                   </form>
                 </>
-              )}
-
-              {!schemaMissing && !masterMode && (
-                <div className="mt-5 flex justify-end border-t border-white/10 pt-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMasterMode(true);
-                      setError(null);
-                      setUsername('');
-                      setPassword('');
-                    }}
-                    className="text-[11px] font-medium text-slate-500 transition-colors hover:text-rose-300"
-                  >
-                    Acceso Máster
-                  </button>
-                </div>
               )}
             </div>
           </section>

@@ -1,13 +1,19 @@
 import type {
   AnimalSet,
   AnimalitoEntry,
+  ApiProvider,
+  ApiProviderType,
   CuposStatusResponse,
   DrawResult,
   EffectivePermissions,
   HierarchyNode,
   LotteryProduct,
+  MaestraSalesReportResponse,
+  MasterDrawResult,
+  MasterMaestraAccount,
   MasterRiskLimit,
   MasterRiskMonitorResponse,
+  MasterSuperbanca,
   PrinterSettings,
   RbacManageableRole,
   RbacPermissionKey,
@@ -51,7 +57,7 @@ async function rpc<T>(fnName: string, params?: Record<string, unknown>): Promise
 
 export const api = {
   getAuthStatus: () =>
-    rpc<{needsSetup: boolean; needsMasterSetup?: boolean; hasEnvPasscode: boolean}>('mhplay_auth_status'),
+    rpc<{needsSetup: boolean; hasEnvPasscode: boolean}>('mhplay_auth_status'),
 
   setupSuperbanca: (payload: {
     superbancaName: string;
@@ -66,13 +72,7 @@ export const api = {
       p_seed_starter_network: payload.seedStarterNetwork,
     }),
 
-  setupMasterAdmin: (payload: {username: string; password: string}) =>
-    rpc<{token: string; user: HierarchyNode}>('mhplay_setup_master_admin', {
-      p_username: payload.username,
-      p_password: payload.password,
-    }),
-
-  login: (username: string, password: string, portal?: 'banca' | 'taquilla' | 'master', device_id?: string) =>
+  login: (username: string, password: string, portal?: 'banca' | 'taquilla', device_id?: string) =>
     rpc<{token: string; user: HierarchyNode}>('mhplay_login', {
       p_username: username,
       p_password: password,
@@ -341,5 +341,198 @@ export const api = {
       p_rol: payload.rol,
       p_permiso_key: payload.permiso_key,
       p_habilitado: payload.habilitado,
+    }),
+
+  // ---- Módulo Máster 1: Premiación Manual/Edición y APIs Automáticas ----
+  masterGetSorteoResults: (params?: {date?: string; product_id?: number}) =>
+    rpc<{results: MasterDrawResult[]}>('mhplay_master_get_sorteo_results', {
+      p_date: params?.date || '',
+      p_product_id: params?.product_id || 0,
+    }),
+
+  masterPublishOrEditDraw: (payload: {
+    product_id: number;
+    draw_date: string;
+    draw_time: string;
+    winning_number: string;
+    origen?: 'manual' | 'api';
+    provider_id?: number | null;
+    raw_payload?: unknown;
+  }) =>
+    rpc<{edited: boolean; result: MasterDrawResult}>('mhplay_master_publish_or_edit_draw', {
+      p_product_id: payload.product_id,
+      p_draw_date: payload.draw_date,
+      p_draw_time: payload.draw_time,
+      p_winning_number: payload.winning_number,
+      p_origen: payload.origen ?? 'manual',
+      p_provider_id: payload.provider_id ?? null,
+      p_raw_payload: payload.raw_payload ?? null,
+    }),
+
+  masterToggleProductAutoApi: (productId: number, enabled: boolean) =>
+    rpc<{ok: boolean; product_id: number; auto_premiar_api: boolean}>(
+      'mhplay_master_toggle_product_auto_api',
+      {
+        p_product_id: productId,
+        p_enabled: enabled,
+      }
+    ),
+
+  masterGetApiProviders: () =>
+    rpc<{providers: ApiProvider[]}>('mhplay_master_get_api_providers'),
+
+  masterUpsertApiProvider: (payload: {
+    id?: number | null;
+    nombre: string;
+    tipo: ApiProviderType;
+    endpoint_url: string;
+    api_token?: string | null;
+    intervalo_minutos: number;
+    mapeo_productos_json: Record<string, string>;
+    activo: boolean;
+  }) =>
+    rpc<{provider: ApiProvider}>('mhplay_master_upsert_api_provider', {
+      p_id: payload.id ?? null,
+      p_nombre: payload.nombre,
+      p_tipo: payload.tipo,
+      p_endpoint_url: payload.endpoint_url,
+      p_api_token: payload.api_token ?? null,
+      p_intervalo_minutos: payload.intervalo_minutos,
+      p_mapeo_productos_json: payload.mapeo_productos_json,
+      p_activo: payload.activo,
+    }),
+
+  masterDeleteApiProvider: (id: number) =>
+    rpc<{ok: boolean}>('mhplay_master_delete_api_provider', {p_id: id}),
+
+  masterRecordApiSync: (payload: {provider_id: number; estado: string; detalle?: string}) =>
+    rpc<{ok: boolean}>('mhplay_master_record_api_sync', {
+      p_provider_id: payload.provider_id,
+      p_estado: payload.estado,
+      p_detalle: payload.detalle ?? null,
+    }),
+
+  masterFetchExternalResults: async (payload: {
+    provider_id: number;
+    tipo: ApiProviderType;
+    endpoint_url: string;
+    api_token?: string;
+    mapeo_productos_json: Record<string, string>;
+    target_date?: string;
+  }): Promise<{
+    ok: boolean;
+    extracted: {
+      external_key: string;
+      product_code: string;
+      draw_date: string;
+      draw_time: string;
+      winning_number: string;
+      raw_snippet?: string;
+    }[];
+    message?: string;
+  }> => {
+    const token = getAuthToken();
+    const res = await fetch('/api/master/api-providers/fetch', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? {'x-mhplay-token': token} : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data?.error || 'Error consultando el endpoint externo.');
+    }
+    return data;
+  },
+
+  // ---- Módulo Máster 2: Creación y Gestión Global de Superbancas ----
+  masterGetSuperbancas: () =>
+    rpc<{superbancas: MasterSuperbanca[]}>('mhplay_master_get_superbancas'),
+
+  masterCreateSuperbanca: (payload: {
+    name: string;
+    code: string;
+    username: string;
+    password: string;
+    credit_limit: number;
+    currency: string;
+    active: boolean;
+  }) =>
+    rpc<{superbanca: MasterSuperbanca}>('mhplay_master_create_superbanca', {
+      p_name: payload.name,
+      p_code: payload.code,
+      p_username: payload.username,
+      p_password: payload.password,
+      p_credit_limit: payload.credit_limit,
+      p_currency: payload.currency,
+      p_active: payload.active,
+    }),
+
+  masterUpdateSuperbanca: (
+    usuarioId: number,
+    payload: {
+      name?: string;
+      credit_limit?: number;
+      currency?: string;
+      active?: boolean;
+      password?: string;
+    }
+  ) =>
+    rpc<{superbanca: MasterSuperbanca}>('mhplay_master_update_superbanca', {
+      p_usuario_id: usuarioId,
+      p_name: payload.name ?? null,
+      p_credit_limit: payload.credit_limit ?? null,
+      p_currency: payload.currency ?? null,
+      p_active: payload.active ?? null,
+      p_password: payload.password ?? null,
+    }),
+
+  // ---- Módulo Máster 3: Superbanca Maestra (Solo Ventas) ----
+  masterGetMaestras: () =>
+    rpc<{maestras: MasterMaestraAccount[]}>('mhplay_master_get_maestras'),
+
+  masterCreateMaestra: (payload: {
+    name: string;
+    username: string;
+    password: string;
+    acceso_todas: boolean;
+    superbanca_ids: number[];
+    active: boolean;
+  }) =>
+    rpc<{usuario_id: number; code: string}>('mhplay_master_create_maestra', {
+      p_name: payload.name,
+      p_username: payload.username,
+      p_password: payload.password,
+      p_acceso_todas: payload.acceso_todas,
+      p_superbanca_ids: payload.superbanca_ids,
+      p_active: payload.active,
+    }),
+
+  masterUpdateMaestra: (
+    usuarioId: number,
+    payload: {
+      name?: string;
+      active?: boolean;
+      password?: string;
+      acceso_todas?: boolean;
+      superbanca_ids?: number[];
+    }
+  ) =>
+    rpc<{ok: boolean}>('mhplay_master_update_maestra', {
+      p_usuario_id: usuarioId,
+      p_name: payload.name ?? null,
+      p_active: payload.active ?? null,
+      p_password: payload.password ?? null,
+      p_acceso_todas: payload.acceso_todas ?? null,
+      p_superbanca_ids: payload.superbanca_ids ?? null,
+    }),
+
+  getMaestraSalesReport: (params: {from: string; to: string; superbanca_id?: number}) =>
+    rpc<MaestraSalesReportResponse>('mhplay_maestra_sales_report', {
+      p_from: params.from,
+      p_to: params.to,
+      p_superbanca_id: params.superbanca_id ?? 0,
     }),
 };

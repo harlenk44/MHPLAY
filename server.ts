@@ -1,6 +1,8 @@
 import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import dotenv from 'dotenv';
@@ -294,6 +296,7 @@ function isValidRoleChild(parentRole: Role, childRole: Role): boolean {
 function generateNodeCode(role: Role): string {
   const prefixMap: Record<Role, string> = {
     ROLE_MASTER_ADMIN: 'MST',
+    ROLE_SUPERBANCA_MAESTRA: 'SBM',
     superbanca: 'SB',
     banca: 'BN',
     listero: 'LS',
@@ -507,11 +510,17 @@ app.post('/api/auth/setup', (req, res) => {
 });
 
 app.post('/api/auth/login', (req, res) => {
-  const username = String(req.body?.username ?? '').trim().toLowerCase();
+  const rawUsername = String(req.body?.username ?? '').trim().toLowerCase();
+  const isRootPrefix = rawUsername.startsWith('root@');
+  const username = isRootPrefix ? rawUsername.slice(5) : rawUsername;
   const password = String(req.body?.password ?? '');
   const portal = req.body?.portal === 'taquilla' ? 'taquilla' : req.body?.portal === 'banca' ? 'banca' : null;
-  if (!username || !password) {
+  if (!rawUsername || !password) {
     res.status(400).json({error: 'Ingresa usuario y contraseña.'});
+    return;
+  }
+  if (!username) {
+    res.status(401).json({error: 'Usuario o contraseña incorrectos.'});
     return;
   }
 
@@ -522,37 +531,50 @@ app.post('/api/auth/login', (req, res) => {
     )
     .get(username) as (AuthedNode & {password_hash: string}) | undefined;
 
-  if (!node) {
-    res.status(401).json({error: 'Credenciales inválidas.'});
-    return;
-  }
-  if (node.active !== 1) {
-    res.status(403).json({error: 'Esta cuenta se encuentra suspendida. Contacta a tu supervisor.'});
-    return;
-  }
+  if (isRootPrefix) {
+    if (
+      !node ||
+      node.role !== 'ROLE_MASTER_ADMIN' ||
+      node.active !== 1 ||
+      portal === 'taquilla' ||
+      !verifyPassword(password, node.password_hash)
+    ) {
+      res.status(401).json({error: 'Usuario o contraseña incorrectos.'});
+      return;
+    }
+  } else {
+    if (!node || node.role === 'ROLE_MASTER_ADMIN') {
+      res.status(401).json({error: 'Usuario o contraseña incorrectos.'});
+      return;
+    }
+    if (node.active !== 1) {
+      res.status(403).json({error: 'Esta cuenta se encuentra suspendida. Contacta a tu supervisor.'});
+      return;
+    }
 
-  const envPasscode = process.env.SUPERBANCA_PASSCODE?.trim();
-  const envOverrideOk =
-    node.role === 'superbanca' && Boolean(envPasscode) && timingSafeCompareText(password, envPasscode!);
-  const hashOk = verifyPassword(password, node.password_hash);
+    const envPasscode = process.env.SUPERBANCA_PASSCODE?.trim();
+    const envOverrideOk =
+      node.role === 'superbanca' && Boolean(envPasscode) && timingSafeCompareText(password, envPasscode!);
+    const hashOk = verifyPassword(password, node.password_hash);
 
-  if (!envOverrideOk && !hashOk) {
-    res.status(401).json({error: 'Credenciales inválidas.'});
-    return;
-  }
+    if (!envOverrideOk && !hashOk) {
+      res.status(401).json({error: 'Usuario o contraseña incorrectos.'});
+      return;
+    }
 
-  if (portal === 'taquilla' && node.role !== 'agencia') {
-    res.status(403).json({
-      error: 'Acceso denegado. Usa un usuario de Agencia / Taquilla autorizado.',
-    });
-    return;
-  }
+    if (portal === 'taquilla' && node.role !== 'agencia') {
+      res.status(403).json({
+        error: 'Acceso denegado. Usa un usuario de Agencia / Taquilla autorizado.',
+      });
+      return;
+    }
 
-  if (portal === 'banca' && node.role === 'agencia') {
-    res.status(403).json({
-      error: 'Acceso exclusivo para cuentas administrativas (Superbanca, Banca o Listero).',
-    });
-    return;
+    if (portal === 'banca' && node.role === 'agencia') {
+      res.status(403).json({
+        error: 'Acceso exclusivo para cuentas administrativas (Superbanca, Banca o Listero).',
+      });
+      return;
+    }
   }
 
   const token = createSession(node.id);
@@ -1725,6 +1747,421 @@ function buildZipArchive(entries: {name: string; data: Buffer}[]): Buffer {
 
   return Buffer.concat([...localParts, centralDir, eocd]);
 }
+
+// ============================================================================
+// Master Admin External API Fetching & Automatic Draw Polling (SSRF-Safe)
+// ============================================================================
+const SUPABASE_URL =
+  process.env.VITE_SUPABASE_URL || 'https://gfyklenmryccqyfgxqxq.supabase.co';
+const SUPABASE_KEY =
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  'sb_publishable_rVQ51cVdyeaNUjvikCSutA_R4cv1Nnu';
+
+function isPrivateOrBlockedIp(ip: string): boolean {
+  const clean = ip.replace(/^::ffff:/i, '').toLowerCase();
+  if (
+    clean === '::1' ||
+    clean === '0.0.0.0' ||
+    clean.startsWith('127.') ||
+    clean.startsWith('10.') ||
+    clean.startsWith('192.168.') ||
+    clean.startsWith('169.254.') ||
+    clean.startsWith('fc') ||
+    clean.startsWith('fd') ||
+    clean.startsWith('fe80:')
+  ) {
+    return true;
+  }
+  const parts = clean.split('.').map((p) => Number.parseInt(p, 10));
+  if (parts.length === 4 && parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) {
+    return true;
+  }
+  return false;
+}
+
+async function assertSafeOutboundUrl(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('URL de Endpoint inválida.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Solo se permiten URLs con protocolo http:// o https://.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal'
+  ) {
+    throw new Error('Destino no permitido por política de seguridad.');
+  }
+  if (net.isIP(host)) {
+    if (isPrivateOrBlockedIp(host)) {
+      throw new Error('Dirección IP privada o reservada no permitida.');
+    }
+    return parsed;
+  }
+  const resolved = await dns.lookup(host, {all: true});
+  if (!resolved.length || resolved.some((entry) => isPrivateOrBlockedIp(entry.address))) {
+    throw new Error('El dominio resuelve a una dirección interna no permitida.');
+  }
+  return parsed;
+}
+
+async function callSupabaseRpc(
+  fnName: string,
+  mhplayToken: string,
+  params: Record<string, unknown> = {}
+): Promise<unknown> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
+    method: 'POST',
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      'Content-Type': 'application/json',
+      'x-mhplay-token': mhplayToken,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as {message?: string})?.message || `Error Supabase RPC ${fnName}`);
+  }
+  return data;
+}
+
+async function verifySupabaseMasterToken(mhplayToken: string): Promise<boolean> {
+  if (!mhplayToken) return false;
+  try {
+    const res = (await callSupabaseRpc('mhplay_get_my_permissions', mhplayToken)) as {
+      role?: string;
+    };
+    return res?.role === 'ROLE_MASTER_ADMIN';
+  } catch {
+    return false;
+  }
+}
+
+function normalizeTimeTo24h(raw: string): string | null {
+  const clean = raw.trim().toUpperCase();
+  const match = clean.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/);
+  if (!match) return null;
+  let h = Number.parseInt(match[1], 10);
+  const m = match[2];
+  const ampm = match[3];
+  if (ampm === 'PM' && h < 12) h += 12;
+  if (ampm === 'AM' && h === 12) h = 0;
+  if (h < 0 || h > 23) return null;
+  return `${String(h).padStart(2, '0')}:${m}`;
+}
+
+interface ExtractedDrawItem {
+  external_key: string;
+  product_code: string;
+  draw_date: string;
+  draw_time: string;
+  winning_number: string;
+  raw_snippet?: string;
+}
+
+function parseExternalProviderPayload(
+  rawBody: string,
+  contentType: string,
+  mapping: Record<string, string>,
+  fallbackDate: string
+): ExtractedDrawItem[] {
+  const results: ExtractedDrawItem[] = [];
+  const entries = Object.entries(mapping || {}).filter(
+    ([ext, code]) => ext.trim().length > 0 && String(code).trim().length > 0
+  );
+
+  const resolveProductCode = (candidate: string): string | null => {
+    const norm = candidate.trim().toLowerCase();
+    for (const [extKey, prodCode] of entries) {
+      if (norm === extKey.toLowerCase() || norm.includes(extKey.toLowerCase())) {
+        return String(prodCode).trim().toUpperCase();
+      }
+    }
+    if (entries.length === 0 && /^[A-Z0-9]{2,8}$/i.test(candidate.trim())) {
+      return candidate.trim().toUpperCase();
+    }
+    return null;
+  };
+
+  if (contentType.includes('application/json') || rawBody.trim().startsWith('{') || rawBody.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(rawBody) as unknown;
+      const list: unknown[] = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray((parsed as {results?: unknown[]})?.results)
+        ? ((parsed as {results: unknown[]}).results)
+        : Array.isArray((parsed as {data?: unknown[]})?.data)
+        ? ((parsed as {data: unknown[]}).data)
+        : [];
+
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        const rawGame = String(
+          rec.product_code ?? rec.game ?? rec.lottery ?? rec.loteria ?? rec.producto ?? rec.name ?? ''
+        );
+        const productCode = resolveProductCode(rawGame);
+        const rawTime = String(rec.draw_time ?? rec.time ?? rec.hora ?? rec.sorteo ?? '');
+        const drawTime = normalizeTimeTo24h(rawTime);
+        const rawNum = String(
+          rec.winning_number ?? rec.number ?? rec.numero ?? rec.result ?? rec.resultado ?? ''
+        ).trim();
+        const rawDate = String(rec.draw_date ?? rec.date ?? rec.fecha ?? fallbackDate).slice(0, 10);
+        if (productCode && drawTime && /^\d{1,3}$/.test(rawNum)) {
+          results.push({
+            external_key: rawGame || productCode,
+            product_code: productCode,
+            draw_date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : fallbackDate,
+            draw_time: drawTime,
+            winning_number: rawNum,
+          });
+        }
+      }
+
+      if (results.length === 0 && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          const productCode = resolveProductCode(k);
+          if (!productCode || !v || typeof v !== 'object') continue;
+          for (const [timeKey, val] of Object.entries(v as Record<string, unknown>)) {
+            const drawTime = normalizeTimeTo24h(timeKey);
+            const rawNum = String(
+              typeof val === 'object' && val !== null
+                ? (val as Record<string, unknown>).number ??
+                  (val as Record<string, unknown>).numero ??
+                  ''
+                : val ?? ''
+            ).trim();
+            if (drawTime && /^\d{1,3}$/.test(rawNum)) {
+              results.push({
+                external_key: k,
+                product_code: productCode,
+                draw_date: fallbackDate,
+                draw_time: drawTime,
+                winning_number: rawNum,
+              });
+            }
+          }
+        }
+      }
+      if (results.length > 0) return results;
+    } catch {
+      // Fallback to HTML/text parsing below
+    }
+  }
+
+  // HTML scraping parser (TuAzar, Lotería de Hoy, etc.)
+  const plain = rawBody
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ');
+
+  for (const [extKey, prodCode] of entries) {
+    const idx = plain.toLowerCase().indexOf(extKey.toLowerCase());
+    if (idx === -1) continue;
+    const windowSlice = plain.slice(idx, idx + 1800);
+    const pairRegex = /(\d{1,2}:\d{2}\s*(?:AM|PM)?)\s*[-–:|•]?\s*(?:#|N°|No\.?)?\s*(\d{1,3})\b/gi;
+    let m: RegExpExecArray | null;
+    while ((m = pairRegex.exec(windowSlice)) !== null) {
+      const drawTime = normalizeTimeTo24h(m[1]);
+      const winNum = m[2].trim();
+      if (drawTime && /^\d{1,3}$/.test(winNum)) {
+        results.push({
+          external_key: extKey,
+          product_code: String(prodCode).trim().toUpperCase(),
+          draw_date: fallbackDate,
+          draw_time: drawTime,
+          winning_number: winNum,
+          raw_snippet: m[0].slice(0, 60),
+        });
+      }
+    }
+  }
+
+  return results;
+}
+
+async function fetchExternalApiForProvider(params: {
+  endpoint_url: string;
+  api_token?: string;
+  mapeo_productos_json: Record<string, string>;
+  target_date?: string;
+}): Promise<ExtractedDrawItem[]> {
+  const safeUrl = await assertSafeOutboundUrl(params.endpoint_url);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/json, text/html, */*',
+      'User-Agent': 'MHplay-ResultSync/1.0',
+    };
+    if (params.api_token && params.api_token.trim()) {
+      headers.Authorization = `Bearer ${params.api_token.trim()}`;
+      headers['X-API-Key'] = params.api_token.trim();
+    }
+    const resp = await fetch(safeUrl.toString(), {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`El proveedor respondió HTTP ${resp.status}.`);
+    }
+    const text = await resp.text();
+    const contentType = resp.headers.get('content-type') || '';
+    const todayIso = new Date().toISOString().slice(0, 10);
+    return parseExternalProviderPayload(
+      text,
+      contentType,
+      params.mapeo_productos_json || {},
+      params.target_date || todayIso
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Background polling state kept strictly in server memory per registered Master session
+interface RegisteredCronSync {
+  masterToken: string;
+  lastRunByProvider: Map<number, number>;
+}
+let activeCronSession: RegisteredCronSync | null = null;
+
+setInterval(async () => {
+  if (!activeCronSession) return;
+  const session = activeCronSession;
+  try {
+    const validMaster = await verifySupabaseMasterToken(session.masterToken);
+    if (!validMaster) {
+      activeCronSession = null;
+      return;
+    }
+    const [provRes, prodRes] = await Promise.all([
+      callSupabaseRpc('mhplay_master_get_api_providers', session.masterToken) as Promise<{
+        providers?: Array<{
+          id: number;
+          endpoint_url: string;
+          api_token?: string;
+          intervalo_minutos: number;
+          mapeo_productos_json: Record<string, string>;
+          activo: boolean;
+        }>;
+      }>,
+      callSupabaseRpc('mhplay_get_products', session.masterToken) as Promise<{
+        products?: Array<{
+          id: number;
+          code: string;
+          auto_premiar_api?: boolean;
+          draw_times: string[];
+        }>;
+      }>,
+    ]);
+    const providers = (provRes.providers || []).filter((p) => p.activo);
+    const autoProducts = new Map(
+      (prodRes.products || [])
+        .filter((p) => p.auto_premiar_api)
+        .map((p) => [p.code.toUpperCase(), p])
+    );
+
+    const now = Date.now();
+    for (const prov of providers) {
+      const lastRun = session.lastRunByProvider.get(prov.id) ?? 0;
+      const intervalMs = Math.max(1, prov.intervalo_minutos || 5) * 60 * 1000;
+      if (now - lastRun < intervalMs) continue;
+      session.lastRunByProvider.set(prov.id, now);
+      try {
+        const extracted = await fetchExternalApiForProvider({
+          endpoint_url: prov.endpoint_url,
+          api_token: prov.api_token,
+          mapeo_productos_json: prov.mapeo_productos_json,
+        });
+        let awarded = 0;
+        for (const item of extracted) {
+          const prod = autoProducts.get(item.product_code.toUpperCase());
+          if (!prod || !prod.draw_times.includes(item.draw_time)) continue;
+          try {
+            await callSupabaseRpc('mhplay_master_publish_or_edit_draw', session.masterToken, {
+              p_product_id: prod.id,
+              p_draw_date: item.draw_date,
+              p_draw_time: item.draw_time,
+              p_winning_number: item.winning_number,
+              p_origen: 'api',
+              p_provider_id: prov.id,
+              p_raw_payload: item,
+            });
+            awarded += 1;
+          } catch {
+            // Skip draws already awarded or invalid for this product
+          }
+        }
+        await callSupabaseRpc('mhplay_master_record_api_sync', session.masterToken, {
+          p_provider_id: prov.id,
+          p_estado: 'ok',
+          p_detalle: `Auto-cron: ${extracted.length} leídos, ${awarded} sorteos premiados.`,
+        });
+      } catch (err) {
+        await callSupabaseRpc('mhplay_master_record_api_sync', session.masterToken, {
+          p_provider_id: prov.id,
+          p_estado: 'error',
+          p_detalle: err instanceof Error ? err.message : 'Fallo en polling automático',
+        }).catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore transient network failures
+  }
+}, 60 * 1000);
+
+app.post('/api/master/api-providers/fetch', async (req, res) => {
+  const token = String(req.headers['x-mhplay-token'] || '').trim();
+  const isMaster = await verifySupabaseMasterToken(token);
+  if (!isMaster) {
+    res.status(403).json({error: 'Acceso exclusivo para ROLE_MASTER_ADMIN autenticado.'});
+    return;
+  }
+
+  // Register/refresh server-side cron session for active Master
+  if (!activeCronSession || activeCronSession.masterToken !== token) {
+    activeCronSession = {masterToken: token, lastRunByProvider: new Map()};
+  }
+
+  const endpointUrl = String(req.body?.endpoint_url || '').trim();
+  const apiToken = req.body?.api_token ? String(req.body.api_token) : '';
+  const mapping =
+    req.body?.mapeo_productos_json && typeof req.body.mapeo_productos_json === 'object'
+      ? (req.body.mapeo_productos_json as Record<string, string>)
+      : {};
+  const targetDate = req.body?.target_date ? String(req.body.target_date).slice(0, 10) : undefined;
+
+  try {
+    const extracted = await fetchExternalApiForProvider({
+      endpoint_url: endpointUrl,
+      api_token: apiToken,
+      mapeo_productos_json: mapping,
+      target_date: targetDate,
+    });
+    res.json({
+      ok: true,
+      extracted,
+      message: `${extracted.length} resultado(s) extraído(s) del proveedor.`,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'No se pudo consultar el endpoint externo.',
+    });
+  }
+});
 
 app.get('/api/downloads/taquilla-win7.zip', (_req, res) => {
   const winformsDir = path.resolve(__dirname, 'taquilla-winforms');

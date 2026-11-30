@@ -41,6 +41,7 @@ interface HierarchyPanelProps {
 
 const NEXT_ROLES_BY_PARENT: Record<Role, Role[]> = {
   ROLE_MASTER_ADMIN: ['superbanca', 'banca', 'listero', 'agencia'],
+  ROLE_SUPERBANCA_MAESTRA: [],
   superbanca: ['banca', 'listero', 'agencia'],
   banca: ['listero', 'agencia'],
   listero: ['agencia'],

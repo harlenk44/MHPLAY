@@ -1,4 +1,10 @@
-export type Role = 'ROLE_MASTER_ADMIN' | 'superbanca' | 'banca' | 'listero' | 'agencia';
+export type Role =
+  | 'ROLE_MASTER_ADMIN'
+  | 'ROLE_SUPERBANCA_MAESTRA'
+  | 'superbanca'
+  | 'banca'
+  | 'listero'
+  | 'agencia';
 
 export type TicketStatus = 'pendiente' | 'premiado' | 'pagado' | 'no_premiado' | 'anulado';
 
@@ -39,6 +45,7 @@ export interface LotteryProduct {
   currency: string;
   active: number;
   is_default: number;
+  auto_premiar_api?: boolean;
   created_at: string;
 }
 
@@ -330,8 +337,116 @@ export interface MasterRiskLimit {
   updated_at: string;
 }
 
+export interface MasterDrawResult extends DrawResult {
+  origen: 'manual' | 'api';
+  provider_id: number | null;
+  provider_name: string | null;
+  editado_by_name: string | null;
+  editado_at: string | null;
+}
+
+export type ApiProviderType = 'tuazar' | 'loteriadehoy' | 'custom_json' | 'scraping';
+
+export interface ApiProvider {
+  id: number;
+  nombre: string;
+  tipo: ApiProviderType;
+  endpoint_url: string;
+  api_token: string;
+  intervalo_minutos: number;
+  mapeo_productos_json: Record<string, string>;
+  activo: boolean;
+  ultimo_sync_at: string | null;
+  ultimo_estado: string | null;
+  ultimo_detalle: string | null;
+  created_at: string;
+}
+
+export interface MasterSuperbanca {
+  id: number;
+  usuario_id: number;
+  code: string;
+  name: string;
+  username: string;
+  credit_limit: number;
+  currency: string;
+  active: boolean;
+  bancas_count: number;
+  listeros_count: number;
+  agencias_count: number;
+  created_at: string;
+}
+
+export interface MasterMaestraAccount {
+  usuario_id: number;
+  code: string;
+  name: string;
+  username: string;
+  active: boolean;
+  acceso_todas: boolean;
+  superbancas: {id: number; code: string; name: string}[];
+  created_at: string;
+}
+
+export interface MaestraSalesReportResponse {
+  from: string;
+  to: string;
+  acceso_todas: boolean;
+  assigned_superbancas: {
+    id: number;
+    code: string;
+    name: string;
+    currency: string;
+    active: boolean;
+  }[];
+  summary: {
+    tickets_sold: number;
+    gross_sales: number;
+    total_commission: number;
+    prizes_generated: number;
+    net_profit: number;
+    avg_ticket: number;
+  };
+  by_superbanca: {
+    superbanca_id: number;
+    code: string;
+    name: string;
+    currency: string;
+    bancas_count: number;
+    tickets_sold: number;
+    gross_sales: number;
+    commission_amount: number;
+    prizes_generated: number;
+    net_profit: number;
+    avg_ticket: number;
+  }[];
+  by_banca: {
+    banca_id: number;
+    code: string;
+    name: string;
+    superbanca_id: number;
+    superbanca_name: string;
+    tickets_sold: number;
+    gross_sales: number;
+    commission_amount: number;
+    prizes_generated: number;
+    net_profit: number;
+    avg_ticket: number;
+  }[];
+  by_product: {
+    product_id: number;
+    code: string;
+    name: string;
+    plays_count: number;
+    gross_sales: number;
+    prizes_generated: number;
+    net_profit: number;
+  }[];
+}
+
 export const ROLE_LABELS: Record<Role, string> = {
   ROLE_MASTER_ADMIN: 'Máster Global',
+  ROLE_SUPERBANCA_MAESTRA: 'Superbanca Maestra (Solo Ventas)',
   superbanca: 'Superbanca',
   banca: 'Banca',
   listero: 'Listero',

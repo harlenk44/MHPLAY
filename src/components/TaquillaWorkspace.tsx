@@ -113,6 +113,7 @@ export const TaquillaWorkspace: React.FC<TaquillaWorkspaceProps> = ({
         {activeTab === 'tickets' && (
           <TicketsAndReportsPanel
             mode="taquilla"
+            products={products}
             printerSettings={printerSettings}
             onPrintTicket={onPrintTicket}
             refreshSignal={refreshSignal}

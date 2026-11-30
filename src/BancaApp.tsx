@@ -2,6 +2,7 @@ import {useCallback, useEffect, useState} from 'react';
 import {BancaLoginScreen} from './components/BancaLoginScreen';
 import {BancaWorkspace} from './components/BancaWorkspace';
 import {MasterAdminWorkspace} from './components/MasterAdminWorkspace';
+import {SuperbancaMaestraWorkspace} from './components/SuperbancaMaestraWorkspace';
 import {ThermalReceipt} from './components/ThermalReceipt';
 import {api, SchemaNotMigratedError, setAuthToken} from './lib/api';
 import {
@@ -27,7 +28,6 @@ const DEFAULT_PRINTER: PrinterSettings = {
 export default function BancaApp() {
   const [booting, setBooting] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
-  const [needsMasterSetup, setNeedsMasterSetup] = useState(false);
   const [schemaMissing, setSchemaMissing] = useState(false);
   const [currentUser, setCurrentUser] = useState<HierarchyNode | null>(null);
   const [permissions, setPermissions] = useState<EffectivePermissions>(
@@ -46,7 +46,6 @@ export default function BancaApp() {
       .getAuthStatus()
       .then((res) => {
         setNeedsSetup(res.needsSetup);
-        setNeedsMasterSetup(Boolean(res.needsMasterSetup));
         setSchemaMissing(false);
       })
       .catch((err) => {
@@ -80,15 +79,13 @@ export default function BancaApp() {
 
   useEffect(() => {
     if (!currentUser) return;
+    if (currentUser.role === 'ROLE_SUPERBANCA_MAESTRA') return;
     loadWorkspaceData().catch(() => {});
   }, [currentUser, loadWorkspaceData]);
 
   const handleAuthenticated = (user: HierarchyNode) => {
     setNeedsSetup(false);
     setSchemaMissing(false);
-    if (user.role === 'ROLE_MASTER_ADMIN') {
-      setNeedsMasterSetup(false);
-    }
     setCurrentUser(user);
   };
 
@@ -129,7 +126,6 @@ export default function BancaApp() {
       {!currentUser ? (
         <BancaLoginScreen
           needsSetup={needsSetup}
-          needsMasterSetup={needsMasterSetup}
           schemaMissing={schemaMissing}
           onRetryStatus={checkAuthStatus}
           onAuthenticated={handleAuthenticated}
@@ -140,6 +136,11 @@ export default function BancaApp() {
           nodes={nodes}
           products={products}
           onRefreshWorkspace={loadWorkspaceData}
+          onLogout={handleLogout}
+        />
+      ) : currentUser.role === 'ROLE_SUPERBANCA_MAESTRA' ? (
+        <SuperbancaMaestraWorkspace
+          currentUser={currentUser}
           onLogout={handleLogout}
         />
       ) : (

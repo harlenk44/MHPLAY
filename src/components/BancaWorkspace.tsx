@@ -1,11 +1,15 @@
-import React, {useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {
   Award,
   BarChart3,
+  ChevronDown,
+  ChevronRight,
   Grid2x2,
   LogOut,
   Menu,
   Network,
+  Ticket as TicketIcon,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import {
@@ -20,7 +24,10 @@ import {
 import {HierarchyPanel} from './HierarchyPanel';
 import {PremiacionPanel} from './PremiacionPanel';
 import {ProductsPanel} from './ProductsPanel';
-import {TicketsAndReportsPanel} from './TicketsAndReportsPanel';
+import {
+  TicketsAndReportsPanel,
+  type ReportCategorySection,
+} from './TicketsAndReportsPanel';
 
 type BancaView = 'jerarquia' | 'premiacion' | 'productos' | 'reportes';
 
@@ -28,7 +35,39 @@ const BANCA_VIEW_TITLES: Record<BancaView, string> = {
   jerarquia: 'Red Jerárquica (Bancas · Listeros · Agencias)',
   premiacion: 'Premiación y Resultados',
   productos: 'Catálogo de Productos',
-  reportes: 'Reportes de Venta y Tickets',
+  reportes: 'Reportes y Tickets',
+};
+
+const REPORT_SECTION_TITLES: Record<ReportCategorySection, string> = {
+  ventas_general: 'Reportes Financieros · Reporte General de Ventas',
+  ventas_productos: 'Reportes Financieros · Ventas por Productos',
+  tickets: 'Reporte de Tickets (Vendidos · Premiados · Pendientes · Pagados · Anulados)',
+  resultados: 'Reporte de Resultados por Sorteo',
+};
+
+const HASH_TO_ROUTE: Record<string, {view: BancaView; section?: ReportCategorySection}> = {
+  '#/jerarquia': {view: 'jerarquia'},
+  '#/premiacion': {view: 'premiacion'},
+  '#/productos': {view: 'productos'},
+  '#/reportes': {view: 'reportes', section: 'ventas_general'},
+  '#/reportes/ventas-general': {view: 'reportes', section: 'ventas_general'},
+  '#/reportes/ventas-productos': {view: 'reportes', section: 'ventas_productos'},
+  '#/reportes/tickets': {view: 'reportes', section: 'tickets'},
+  '#/reportes/resultados': {view: 'reportes', section: 'resultados'},
+};
+
+const ROUTE_TO_HASH = (view: BancaView, section: ReportCategorySection): string => {
+  if (view !== 'reportes') return `#/${view}`;
+  switch (section) {
+    case 'ventas_productos':
+      return '#/reportes/ventas-productos';
+    case 'tickets':
+      return '#/reportes/tickets';
+    case 'resultados':
+      return '#/reportes/resultados';
+    default:
+      return '#/reportes/ventas-general';
+  }
 };
 
 interface BancaWorkspaceProps {
@@ -56,10 +95,53 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
   onPrintTicket,
   onLogout,
 }) => {
-  const [activeView, setActiveView] = useState<BancaView>('jerarquia');
+  const initialRoute = HASH_TO_ROUTE[window.location.hash];
+  const [activeView, setActiveView] = useState<BancaView>(initialRoute?.view ?? 'jerarquia');
+  const [reportSection, setReportSection] = useState<ReportCategorySection>(
+    initialRoute?.section ?? 'ventas_general'
+  );
+  const [reportsMenuOpen, setReportsMenuOpen] = useState<boolean>(
+    initialRoute?.view === 'reportes'
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const allNavItems: {id: BancaView; label: string; icon: React.ReactNode; visible: boolean}[] = [
+  const navigateToView = useCallback(
+    (view: BancaView, section?: ReportCategorySection) => {
+      const nextSection = section ?? reportSection;
+      setActiveView(view);
+      if (view === 'reportes') {
+        setReportSection(nextSection);
+        setReportsMenuOpen(true);
+      }
+      const nextHash = ROUTE_TO_HASH(view, nextSection);
+      if (window.location.hash !== nextHash) {
+        window.location.hash = nextHash;
+      }
+      setMobileNavOpen(false);
+    },
+    [reportSection]
+  );
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = HASH_TO_ROUTE[window.location.hash];
+      if (!parsed) return;
+      setActiveView(parsed.view);
+      if (parsed.view === 'reportes' && parsed.section) {
+        setReportSection(parsed.section);
+        setReportsMenuOpen(true);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const topNavItems: {
+    id: Exclude<BancaView, 'reportes'>;
+    label: string;
+    icon: React.ReactNode;
+    visible: boolean;
+  }[] = [
     {
       id: 'jerarquia',
       label: 'Red Jerárquica',
@@ -80,20 +162,34 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
         permissions.mod_productos &&
         (currentUser.role === 'superbanca' || currentUser.role === 'banca'),
     },
-    {
-      id: 'reportes',
-      label: 'Reportes y Tickets',
-      icon: <BarChart3 className="h-4 w-4 shrink-0" />,
-      visible: permissions.mod_reportes,
-    },
   ];
-  const navItems = allNavItems.filter((item) => item.visible);
+
+  const visibleTopItems = topNavItems.filter((item) => item.visible);
+  const hasAnyVisibleModule = visibleTopItems.length > 0 || permissions.mod_reportes;
 
   useEffect(() => {
-    if (navItems.length > 0 && !navItems.some((item) => item.id === activeView)) {
-      setActiveView(navItems[0].id);
+    if (activeView === 'reportes') {
+      if (!permissions.mod_reportes && visibleTopItems.length > 0) {
+        navigateToView(visibleTopItems[0].id);
+      }
+      return;
     }
-  }, [navItems, activeView]);
+    if (!visibleTopItems.some((item) => item.id === activeView)) {
+      if (visibleTopItems.length > 0) {
+        navigateToView(visibleTopItems[0].id);
+      } else if (permissions.mod_reportes) {
+        navigateToView('reportes', 'ventas_general');
+      }
+    }
+  }, [visibleTopItems, permissions.mod_reportes, activeView, navigateToView]);
+
+  const handleToggleReportsGroup = () => {
+    if (activeView !== 'reportes') {
+      navigateToView('reportes', reportSection);
+    } else {
+      setReportsMenuOpen((prev) => !prev);
+    }
+  };
 
   const sidebarContent = (
     <div className="flex h-full flex-col border-r border-white/10 bg-[#101821]/90 backdrop-blur-xl text-slate-100">
@@ -115,17 +211,14 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
         </div>
       </div>
 
-      <nav className="flex-1 space-y-1.5 p-3">
-        {navItems.map((item) => {
+      <nav className="flex-1 space-y-1.5 overflow-y-auto p-3">
+        {visibleTopItems.map((item) => {
           const active = activeView === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => {
-                setActiveView(item.id);
-                setMobileNavOpen(false);
-              }}
+              onClick={() => navigateToView(item.id)}
               className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-left text-sm font-semibold transition-all whitespace-nowrap ${
                 active
                   ? 'btn-emerald text-white border border-emerald-400/30'
@@ -137,6 +230,105 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
             </button>
           );
         })}
+
+        {/* Menú colapsable (Accordion) para Reportes y Tickets */}
+        {permissions.mod_reportes && (
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={handleToggleReportsGroup}
+              aria-expanded={reportsMenuOpen}
+              className={`flex w-full items-center justify-between gap-2 rounded-lg px-3.5 py-2.5 text-left text-sm font-semibold transition-all whitespace-nowrap ${
+                activeView === 'reportes'
+                  ? 'btn-emerald text-white border border-emerald-400/30'
+                  : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <BarChart3 className="h-4 w-4 shrink-0" />
+                <span className="truncate">Reportes y Tickets</span>
+              </span>
+              {reportsMenuOpen ? (
+                <ChevronDown className="h-4 w-4 shrink-0 opacity-80" />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0 opacity-80" />
+              )}
+            </button>
+
+            {reportsMenuOpen && (
+              <div className="ml-4 space-y-2 border-l border-white/10 pl-2.5 pt-1 pb-1">
+                {/* Categoría 1: Reportes Financieros / Ventas */}
+                <div className="space-y-0.5">
+                  <div className="px-2 py-1 text-[11px] font-semibold text-slate-400">
+                    Financieros / Ventas
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigateToView('reportes', 'ventas_general')}
+                    className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors whitespace-nowrap ${
+                      activeView === 'reportes' && reportSection === 'ventas_general'
+                        ? 'bg-emerald-500/15 font-semibold text-emerald-300'
+                        : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Reporte General de Ventas</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateToView('reportes', 'ventas_productos')}
+                    className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors whitespace-nowrap ${
+                      activeView === 'reportes' && reportSection === 'ventas_productos'
+                        ? 'bg-emerald-500/15 font-semibold text-emerald-300'
+                        : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <Grid2x2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Ventas por Productos</span>
+                  </button>
+                </div>
+
+                {/* Categoría 2: Reporte de Tickets */}
+                <div className="space-y-0.5">
+                  <div className="px-2 py-1 text-[11px] font-semibold text-slate-400">
+                    Control de Jugadas
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigateToView('reportes', 'tickets')}
+                    className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors whitespace-nowrap ${
+                      activeView === 'reportes' && reportSection === 'tickets'
+                        ? 'bg-emerald-500/15 font-semibold text-emerald-300'
+                        : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <TicketIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Reporte de Tickets</span>
+                  </button>
+                </div>
+
+                {/* Categoría 3: Reporte de Resultados */}
+                <div className="space-y-0.5">
+                  <div className="px-2 py-1 text-[11px] font-semibold text-slate-400">
+                    Sorteos Oficiales
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigateToView('reportes', 'resultados')}
+                    className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors whitespace-nowrap ${
+                      activeView === 'reportes' && reportSection === 'resultados'
+                        ? 'bg-emerald-500/15 font-semibold text-emerald-300'
+                        : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <Award className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Reporte de Resultados</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </nav>
 
       <div className="border-t border-white/10 p-3">
@@ -151,6 +343,9 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
       </div>
     </div>
   );
+
+  const headerTitle =
+    activeView === 'reportes' ? REPORT_SECTION_TITLES[reportSection] : BANCA_VIEW_TITLES[activeView];
 
   return (
     <div className="flex min-h-screen text-slate-100">
@@ -194,9 +389,7 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <span className="hidden text-slate-400 sm:inline">Panel de Banca</span>
               <span className="hidden text-slate-600 sm:inline">/</span>
-              <h1 className="truncate font-display font-bold text-white">
-                {BANCA_VIEW_TITLES[activeView]}
-              </h1>
+              <h1 className="truncate font-display font-bold text-white">{headerTitle}</h1>
             </div>
           </div>
 
@@ -206,7 +399,7 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-5 lg:p-7">
-          {navItems.length === 0 ? (
+          {!hasAnyVisibleModule ? (
             <div className="glass-surface rounded-xl border border-amber-400/25 p-8 text-center text-sm text-amber-200">
               Todos los módulos administrativos han sido restringidos temporalmente para este nivel.
             </div>
@@ -243,6 +436,9 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
               {activeView === 'reportes' && permissions.mod_reportes && (
                 <TicketsAndReportsPanel
                   mode="banca"
+                  section={reportSection}
+                  onSectionChange={(sec) => navigateToView('reportes', sec)}
+                  products={products}
                   permissions={permissions}
                   printerSettings={printerSettings}
                   onPrintTicket={onPrintTicket}
