@@ -23,6 +23,12 @@ export interface HierarchyNode {
   username: string;
   commission_pct: number;
   max_bet_limit: number;
+  comision_animalitos?: number;
+  cupo_animalitos?: number;
+  comision_triples?: number;
+  cupo_triples?: number;
+  comision_tripletas?: number;
+  cupo_tripletas?: number;
   active: number;
   device_id?: string | null;
   locked_at?: string | null;
@@ -33,7 +39,106 @@ export interface HierarchyNode {
   created_at: string;
 }
 
-export type AnimalSet = 'standard_38' | 'extended_77' | 'custom' | 'triple_1000';
+export type AnimalSet =
+  | 'standard_38'
+  | 'extended_77'
+  | 'custom'
+  | 'triple_1000'
+  | 'terminal_100'
+  | (string & {});
+
+export type GameNumberFormat = 'animalito_2d' | 'triple_3d' | 'dos_digitos' | 'libre';
+export type GameEvaluationMode = 'exacto' | 'terminal_2d' | 'conjunto_sorteos_dia';
+
+export interface GameTypeDefinition {
+  id: number;
+  code: string;
+  name: string;
+  description: string;
+  selecciones_por_jugada: number;
+  orden_importa: boolean;
+  permite_repetidos: boolean;
+  formato_numero: GameNumberFormat;
+  conjunto_elementos: string;
+  modo_evaluacion: GameEvaluationMode;
+  multiplicador_defecto: number;
+  comision_base_pct: number;
+  cupo_base_max: number;
+  activo: boolean;
+  es_sistema: boolean;
+  created_at?: string;
+}
+
+export const DEFAULT_SYSTEM_GAME_TYPES: GameTypeDefinition[] = [
+  {
+    id: 1,
+    code: 'ANIMALITOS',
+    name: 'Animalitos',
+    description: 'Apuesta directa de 1 figura o número por sorteo (0, 00, 01–36 / 01–75).',
+    selecciones_por_jugada: 1,
+    orden_importa: false,
+    permite_repetidos: false,
+    formato_numero: 'animalito_2d',
+    conjunto_elementos: 'standard_38',
+    modo_evaluacion: 'exacto',
+    multiplicador_defecto: 30,
+    comision_base_pct: 15,
+    cupo_base_max: 5000,
+    activo: true,
+    es_sistema: true,
+  },
+  {
+    id: 2,
+    code: 'TRIPLES',
+    name: 'Triples (000–999)',
+    description: 'Apuesta directa de 3 dígitos (000 a 999) por sorteo.',
+    selecciones_por_jugada: 1,
+    orden_importa: true,
+    permite_repetidos: false,
+    formato_numero: 'triple_3d',
+    conjunto_elementos: 'triple_1000',
+    modo_evaluacion: 'exacto',
+    multiplicador_defecto: 600,
+    comision_base_pct: 15,
+    cupo_base_max: 5000,
+    activo: true,
+    es_sistema: true,
+  },
+  {
+    id: 3,
+    code: 'TRIPLETAS',
+    name: 'Tripletas (3 Selecciones)',
+    description: 'Combinación de 3 números/animalitos distintos; gana si los 3 salen en sorteos del día.',
+    selecciones_por_jugada: 3,
+    orden_importa: false,
+    permite_repetidos: false,
+    formato_numero: 'animalito_2d',
+    conjunto_elementos: 'standard_38',
+    modo_evaluacion: 'conjunto_sorteos_dia',
+    multiplicador_defecto: 50,
+    comision_base_pct: 15,
+    cupo_base_max: 2000,
+    activo: true,
+    es_sistema: true,
+  },
+  {
+    id: 4,
+    code: 'TERMINALES',
+    name: 'Terminales (00–99)',
+    description: 'Apuesta a los últimos 2 dígitos (00 a 99) del resultado ganador.',
+    selecciones_por_jugada: 1,
+    orden_importa: true,
+    permite_repetidos: false,
+    formato_numero: 'dos_digitos',
+    conjunto_elementos: 'terminal_100',
+    modo_evaluacion: 'terminal_2d',
+    multiplicador_defecto: 60,
+    comision_base_pct: 15,
+    cupo_base_max: 5000,
+    activo: true,
+    es_sistema: true,
+  },
+];
 
 export interface LotteryProduct {
   id: number;
@@ -50,6 +155,18 @@ export interface LotteryProduct {
   active: number;
   is_default: number;
   auto_premiar_api?: boolean;
+  tipo_juego_id?: number | null;
+  game_type_code?: string;
+  game_type_name?: string;
+  selecciones_por_jugada?: number;
+  orden_importa?: boolean;
+  permite_repetidos?: boolean;
+  formato_numero?: GameNumberFormat;
+  modo_evaluacion?: GameEvaluationMode;
+  comision_base_pct?: number;
+  cupo_base_max?: number;
+  producto_referencia_id?: number | null;
+  producto_referencia_nombre?: string | null;
   created_at: string;
 }
 
@@ -59,6 +176,10 @@ export interface TicketItem {
   product_id: number;
   product_name: string;
   product_code: string;
+  game_type_code?: string;
+  game_type_name?: string;
+  selections?: string[];
+  hits?: string[];
   draw_date: string;
   draw_time: string;
   animal_number: string;
@@ -165,6 +286,9 @@ export interface CorporateBulkResponse {
   target_node_id: number | null;
   updated_count: number;
   clamped_count: number;
+  sync_applied?: boolean;
+  synced_commission_pct?: number | null;
+  synced_max_bet_limit?: number | null;
 }
 
 export interface CupoRuleStatus {
@@ -231,6 +355,8 @@ export interface ProductReportRow {
   product_id: number;
   code: string;
   name: string;
+  game_type_code?: string;
+  game_type_name?: string;
   plays_count: number;
   gross_sales: number;
   prizes_generated: number;
@@ -403,6 +529,10 @@ export interface MasterSuperbanca {
   credit_limit: number;
   currency: string;
   active: boolean;
+  comision_animalitos?: number;
+  cupo_animalitos?: number;
+  comision_triples?: number;
+  cupo_triples?: number;
   razon_social?: string | null;
   rif?: string | null;
   direccion_fiscal?: string | null;
@@ -708,8 +838,68 @@ export const DEFAULT_TRIPLE_PRODUCTS: DefaultProductSeed[] = [
   },
 ];
 
-export function isTripleProduct(product: Pick<LotteryProduct, 'animal_set'>): boolean {
-  return product.animal_set === 'triple_1000';
+export function isTripleProduct(
+  product: Pick<LotteryProduct, 'animal_set' | 'game_type_code' | 'formato_numero'>
+): boolean {
+  return (
+    product.animal_set === 'triple_1000' ||
+    product.game_type_code === 'TRIPLES' ||
+    product.formato_numero === 'triple_3d'
+  );
+}
+
+export function isTerminalProduct(
+  product: Pick<LotteryProduct, 'animal_set' | 'game_type_code' | 'formato_numero'>
+): boolean {
+  return (
+    product.animal_set === 'terminal_100' ||
+    product.game_type_code === 'TERMINALES' ||
+    product.formato_numero === 'dos_digitos'
+  );
+}
+
+export function getRequiredSelections(
+  product?: Pick<LotteryProduct, 'selecciones_por_jugada' | 'game_type_code'> | null
+): number {
+  if (!product) return 1;
+  if (typeof product.selecciones_por_jugada === 'number' && product.selecciones_por_jugada > 0) {
+    return product.selecciones_por_jugada;
+  }
+  return product.game_type_code === 'TRIPLETAS' ? 3 : 1;
+}
+
+export function isTripletaProduct(
+  product?: Pick<
+    LotteryProduct,
+    'selecciones_por_jugada' | 'game_type_code' | 'modo_evaluacion'
+  > | null
+): boolean {
+  if (!product) return false;
+  return (
+    getRequiredSelections(product) > 1 ||
+    product.game_type_code === 'TRIPLETAS' ||
+    product.modo_evaluacion === 'conjunto_sorteos_dia'
+  );
+}
+
+export function getProductGameTypeCode(
+  product: Pick<LotteryProduct, 'animal_set' | 'game_type_code' | 'formato_numero' | 'selecciones_por_jugada' | 'modo_evaluacion'>
+): string {
+  if (product.game_type_code) return product.game_type_code;
+  if (isTripletaProduct(product)) return 'TRIPLETAS';
+  if (isTripleProduct(product)) return 'TRIPLES';
+  if (isTerminalProduct(product)) return 'TERMINALES';
+  return 'ANIMALITOS';
+}
+
+export function getProductGameTypeLabel(
+  product: Pick<LotteryProduct, 'animal_set' | 'game_type_code' | 'game_type_name' | 'formato_numero' | 'selecciones_por_jugada' | 'modo_evaluacion'>
+): string {
+  if (product.game_type_name) return product.game_type_name;
+  if (isTripletaProduct(product)) return 'Tripletas';
+  if (isTripleProduct(product)) return 'Triples';
+  if (isTerminalProduct(product)) return 'Terminales';
+  return 'Animalitos';
 }
 
 export function formatDrawTime12h(time24: string): string {
@@ -740,8 +930,53 @@ export function normalizeTripleNumber(raw: string): string {
   return String(parsed).padStart(3, '0');
 }
 
+export function normalizeTerminalNumber(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^\d{1,2}$/.test(trimmed)) return trimmed;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (Number.isNaN(parsed) || parsed < 0 || parsed > 99) return trimmed;
+  return String(parsed).padStart(2, '0');
+}
+
+export function normalizeTokenByFormat(
+  raw: string,
+  formato?: GameNumberFormat,
+  animalSet?: AnimalSet
+): string {
+  if (formato === 'triple_3d' || animalSet === 'triple_1000') {
+    return normalizeTripleNumber(raw);
+  }
+  if (formato === 'dos_digitos' || animalSet === 'terminal_100') {
+    return normalizeTerminalNumber(raw);
+  }
+  if (formato === 'libre') {
+    return raw.trim();
+  }
+  return normalizeAnimalNumber(raw);
+}
+
 export function normalizePlayNumber(raw: string, animalSet?: AnimalSet): string {
-  return animalSet === 'triple_1000' ? normalizeTripleNumber(raw) : normalizeAnimalNumber(raw);
+  if (animalSet === 'triple_1000') return normalizeTripleNumber(raw);
+  if (animalSet === 'terminal_100') return normalizeTerminalNumber(raw);
+  return normalizeAnimalNumber(raw);
+}
+
+export function sortCombinationTokens(tokens: string[]): string[] {
+  return [...tokens].sort((a, b) => {
+    if (a === b) return 0;
+    if (a === '0') return -1;
+    if (b === '0') return 1;
+    if (a === '00') return -1;
+    if (b === '00') return 1;
+    const na = /^\d+$/.test(a) ? Number.parseInt(a, 10) : Number.POSITIVE_INFINITY;
+    const nb = /^\d+$/.test(b) ? Number.parseInt(b, 10) : Number.POSITIVE_INFINITY;
+    if (na !== nb) return na - nb;
+    return a.localeCompare(b);
+  });
+}
+
+export function formatPlayCombination(tokens: string[]): string {
+  return tokens.join('-');
 }
 
 export function getLocalTodayISO(): string {

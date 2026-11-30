@@ -2,6 +2,8 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Ban,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   CopyPlus,
   Plus,
   Printer,
@@ -18,9 +20,16 @@ import {
   STATUS_LABELS,
   formatDrawTime12h,
   formatMoney,
+  formatPlayCombination,
   getLocalTodayISO,
+  getProductGameTypeCode,
+  getProductGameTypeLabel,
+  getRequiredSelections,
+  isTerminalProduct,
   isTripleProduct,
-  normalizePlayNumber,
+  isTripletaProduct,
+  normalizeTokenByFormat,
+  sortCombinationTokens,
   type AnimalitoEntry,
   type DrawResult,
   type HierarchyNode,
@@ -35,6 +44,9 @@ interface DraftPlay {
   product_id: number;
   product_name: string;
   product_code: string;
+  game_type_code?: string;
+  game_type_name?: string;
+  selections?: string[];
   draw_date: string;
   draw_time: string;
   animal_number: string;
@@ -62,7 +74,7 @@ interface TaquillaPOSProps {
   onOpenResultsTab?: () => void;
 }
 
-type CenterMode = 'animalitos' | 'loterias' | 'tripleta';
+type CenterMode = 'animalitos' | 'triples' | 'tripleta' | 'otros';
 type QuickModalMode = 'resultados' | 'anula' | 'pagar' | 'traer' | null;
 
 function getTimePeriod(time24: string): 'M' | 'T' | 'N' {
@@ -94,6 +106,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const [selectedDrawKeys, setSelectedDrawKeys] = useState<string[]>([]);
   const [centerMode, setCenterMode] = useState<CenterMode>('animalitos');
   const [filterProductId, setFilterProductId] = useState<number | 'all'>('all');
+  const [collapsedProductIds, setCollapsedProductIds] = useState<Record<number, boolean>>({});
   const [periodChecks, setPeriodChecks] = useState<{M: boolean; T: boolean; N: boolean}>({
     M: false,
     T: false,
@@ -103,6 +116,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const [currencyOverride, setCurrencyOverride] = useState<string>('Bs.');
   const [animalInput, setAnimalInput] = useState('');
   const [amountInput, setAmountInput] = useState('20');
+  const [comboSlots, setComboSlots] = useState<string[]>([]);
   const [plays, setPlays] = useState<DraftPlay[]>([]);
   const [todayDraws, setTodayDraws] = useState<DrawResult[]>([]);
   const [topes, setTopes] = useState<TopeJugada[]>([]);
@@ -152,49 +166,173 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     );
   }, [todayDraws, drawDate]);
 
-  // Flatten all product + draw_time options chronologically
+  const productMatchesMode = useCallback((product: LotteryProduct, mode: CenterMode): boolean => {
+    if (mode === 'tripleta') return isTripletaProduct(product);
+    if (mode === 'triples') return isTripleProduct(product) && !isTripletaProduct(product);
+    if (mode === 'animalitos') {
+      return (
+        !isTripletaProduct(product) &&
+        !isTripleProduct(product) &&
+        !isTerminalProduct(product) &&
+        getProductGameTypeCode(product) === 'ANIMALITOS'
+      );
+    }
+    return (
+      !isTripletaProduct(product) &&
+      !isTripleProduct(product) &&
+      (isTerminalProduct(product) || getProductGameTypeCode(product) !== 'ANIMALITOS')
+    );
+  }, []);
+
+  const otherModeProducts = useMemo(
+    () =>
+      activeProducts
+        .filter((p) => productMatchesMode(p, 'otros'))
+        .sort((a, b) => a.name.localeCompare(b.name, 'es')),
+    [activeProducts, productMatchesMode]
+  );
+
+  // Flatten all product + draw_time options grouped sequentially (producto_nombre ASC, hora_sorteo ASC)
   const allDrawOptions = useMemo<DrawOption[]>(() => {
     const list: DrawOption[] = [];
     for (const product of activeProducts) {
       for (const time of product.draw_times) {
         const key = `${product.id}__${time}`;
+        const refClosed = product.producto_referencia_id
+          ? closedSet.has(`${product.producto_referencia_id}__${time}`)
+          : false;
         list.push({
           key,
           product,
           draw_time: time,
           period: getTimePeriod(time),
-          closed: closedSet.has(key),
+          closed: closedSet.has(key) || refClosed,
         });
       }
     }
     list.sort((a, b) => {
-      if (a.draw_time !== b.draw_time) return a.draw_time.localeCompare(b.draw_time);
-      return a.product.id - b.product.id;
+      const nameCmp = a.product.name.localeCompare(b.product.name, 'es');
+      if (nameCmp !== 0) return nameCmp;
+      return a.draw_time.localeCompare(b.draw_time);
     });
     return list;
   }, [activeProducts, closedSet]);
 
+  const tripletaProducts = useMemo(
+    () => activeProducts.filter((p) => isTripletaProduct(p)),
+    [activeProducts]
+  );
+
+  const modeProducts = useMemo(
+    () =>
+      activeProducts
+        .filter((p) => productMatchesMode(p, centerMode))
+        .sort((a, b) => a.name.localeCompare(b.name, 'es')),
+    [activeProducts, centerMode, productMatchesMode]
+  );
+
   const visibleDrawOptions = useMemo(() => {
-    if (centerMode === 'loterias' && filterProductId !== 'all') {
-      return allDrawOptions.filter((opt) => opt.product.id === filterProductId);
+    const inMode = allDrawOptions.filter((opt) => productMatchesMode(opt.product, centerMode));
+    if (filterProductId !== 'all') {
+      return inMode.filter((opt) => opt.product.id === filterProductId);
     }
-    return allDrawOptions;
-  }, [allDrawOptions, centerMode, filterProductId]);
+    return inMode;
+  }, [allDrawOptions, centerMode, filterProductId, productMatchesMode]);
+
+  const groupedVisibleDraws = useMemo(() => {
+    const map = new Map<
+      number,
+      {product: LotteryProduct; options: DrawOption[]; openKeys: string[]}
+    >();
+    for (const opt of visibleDrawOptions) {
+      let group = map.get(opt.product.id);
+      if (!group) {
+        group = {product: opt.product, options: [], openKeys: []};
+        map.set(opt.product.id, group);
+      }
+      group.options.push(opt);
+      if (!opt.closed) {
+        group.openKeys.push(opt.key);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.product.name.localeCompare(b.product.name, 'es')
+    );
+  }, [visibleDrawOptions]);
 
   const openDrawOptions = useMemo(
     () => visibleDrawOptions.filter((o) => !o.closed),
     [visibleDrawOptions]
   );
 
+  const switchCenterMode = (nextMode: CenterMode) => {
+    setCenterMode(nextMode);
+    setFilterProductId('all');
+    setPeriodChecks({M: false, T: false, N: false});
+    setFeedback(null);
+    if (nextMode !== 'tripleta') {
+      setComboSlots([]);
+    }
+    setSelectedDrawKeys((prev) => {
+      const kept = prev.filter((k) =>
+        allDrawOptions.some(
+          (o) => o.key === k && !o.closed && productMatchesMode(o.product, nextMode)
+        )
+      );
+      if (kept.length > 0) return kept;
+      const firstOpen = allDrawOptions.find(
+        (o) => !o.closed && productMatchesMode(o.product, nextMode)
+      );
+      return firstOpen ? [firstOpen.key] : [];
+    });
+  };
+
+  const toggleProductDraws = (openKeys: string[]) => {
+    if (openKeys.length === 0) return;
+    setSelectedDrawKeys((prev) => {
+      const allSelected = openKeys.every((k) => prev.includes(k));
+      if (allSelected) {
+        return prev.filter((k) => !openKeys.includes(k));
+      }
+      return Array.from(new Set([...prev, ...openKeys]));
+    });
+  };
+
+  const toggleProductCollapse = (productId: number) => {
+    setCollapsedProductIds((prev) => ({...prev, [productId]: !prev[productId]}));
+  };
+
   // Ensure at least first open draw is selected on initial load
   useEffect(() => {
     setSelectedDrawKeys((prev) => {
-      const validOpen = prev.filter((k) => allDrawOptions.some((o) => o.key === k && !o.closed));
+      const validOpen = prev.filter((k) => visibleDrawOptions.some((o) => o.key === k && !o.closed));
       if (validOpen.length > 0) return validOpen;
-      const firstOpen = allDrawOptions.find((o) => !o.closed);
+      const firstOpen = visibleDrawOptions.find((o) => !o.closed);
       return firstOpen ? [firstOpen.key] : [];
     });
-  }, [allDrawOptions]);
+  }, [visibleDrawOptions]);
+
+  const selectedDrawOptions = useMemo(
+    () => allDrawOptions.filter((o) => !o.closed && selectedDrawKeys.includes(o.key)),
+    [allDrawOptions, selectedDrawKeys]
+  );
+
+  const selectedComboDraws = useMemo(
+    () => selectedDrawOptions.filter((o) => getRequiredSelections(o.product) > 1),
+    [selectedDrawOptions]
+  );
+
+  const isComboModeActive = centerMode === 'tripleta' || selectedComboDraws.length > 0;
+  const activeComboProduct = useMemo(
+    () => selectedComboDraws[0]?.product ?? tripletaProducts[0] ?? null,
+    [selectedComboDraws, tripletaProducts]
+  );
+  const requiredComboCount = useMemo(() => {
+    if (selectedComboDraws.length > 0) {
+      return Math.max(...selectedComboDraws.map((d) => getRequiredSelections(d.product)));
+    }
+    return activeComboProduct ? getRequiredSelections(activeComboProduct) : 3;
+  }, [selectedComboDraws, activeComboProduct]);
 
   // Determine active board animals: if any selected draw uses extended_77 or custom > 38, show those extras below 1-36
   const boardModel = useMemo(() => {
@@ -268,10 +406,17 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const getEffectiveMaxBet = useCallback(
     (product: LotteryProduct, animalNumber: string) => {
       const agencyNode = nodes.find((n) => n.id === selectedAgencyId) ?? currentUser;
-      let maxAllowed =
-        agencyNode.max_bet_limit > 0
-          ? Math.min(product.max_bet, agencyNode.max_bet_limit)
+      const typeDefaultCap = isTripleProduct(product)
+        ? agencyNode.cupo_triples ?? agencyNode.max_bet_limit
+        : isTripletaProduct(product)
+        ? agencyNode.cupo_tripletas ?? agencyNode.cupo_animalitos ?? agencyNode.max_bet_limit
+        : agencyNode.cupo_animalitos ?? agencyNode.max_bet_limit;
+      const prodBaseCap =
+        typeof product.cupo_base_max === 'number' && product.cupo_base_max > 0
+          ? Math.min(product.max_bet, product.cupo_base_max)
           : product.max_bet;
+      let maxAllowed =
+        typeDefaultCap > 0 ? Math.min(prodBaseCap, typeDefaultCap) : prodBaseCap;
 
       // Construir cadena válida (agencia seleccionada + sus ancestros visibles + reglas globales/superiores)
       const validNodeIds = new Set<number | null>([null, selectedAgencyId]);
@@ -321,12 +466,204 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     [nodes, currentUser, topes, selectedAgencyId]
   );
 
+  const resolveTokenLabel = useCallback(
+    (prod: LotteryProduct, rawToken: string): {valid: boolean; number: string; name: string; error?: string} => {
+      const norm = normalizeTokenByFormat(rawToken, prod.formato_numero, prod.animal_set);
+      if (isTripleProduct(prod)) {
+        if (!/^\d{3}$/.test(norm)) {
+          return {valid: false, number: norm, name: '', error: `#${rawToken} inválido para ${prod.name} (usa 000 a 999)`};
+        }
+        return {valid: true, number: norm, name: `Triple ${norm}`};
+      }
+      if (isTerminalProduct(prod)) {
+        if (!/^\d{2}$/.test(norm)) {
+          return {valid: false, number: norm, name: '', error: `#${rawToken} inválido para ${prod.name} (usa 00 a 99)`};
+        }
+        return {valid: true, number: norm, name: `Terminal ${norm}`};
+      }
+      if (prod.animals.length > 0) {
+        const animal = prod.animals.find((a) => a.number === norm);
+        if (!animal) {
+          return {valid: false, number: norm, name: '', error: `#${norm} no existe en ${prod.name}`};
+        }
+        return {valid: true, number: animal.number, name: animal.name};
+      }
+      if (!norm) {
+        return {valid: false, number: '', name: '', error: `Selección vacía para ${prod.name}`};
+      }
+      return {valid: true, number: norm, name: `#${norm}`};
+    },
+    []
+  );
+
+  const addComboPlay = useCallback(
+    (rawTokens: string[], explicitDraws?: DrawOption[]) => {
+      setFeedback(null);
+      const targetDraws =
+        explicitDraws ??
+        selectedDrawOptions.filter((o) => getRequiredSelections(o.product) > 1);
+      if (targetDraws.length === 0) {
+        setFeedback({
+          type: 'error',
+          text:
+            tripletaProducts.length === 0
+              ? 'No hay productos de Tripletas activos. Actívalos en Productos o ejecuta el SQL 013.'
+              : 'Marca al menos un sorteo de Tripleta disponible en la lista.',
+        });
+        return false;
+      }
+
+      const amt = Number(amountInput);
+      if (!Number.isFinite(amt) || amt <= 0) {
+        setFeedback({type: 'error', text: 'Ingresa un monto válido mayor a 0.'});
+        return false;
+      }
+
+      const cleaned = rawTokens.map((t) => t.trim()).filter(Boolean);
+      const errors: string[] = [];
+      const additions: DraftPlay[] = [];
+
+      for (const drawOpt of targetDraws) {
+        const prod = drawOpt.product;
+        const reqCount = getRequiredSelections(prod);
+        if (cleaned.length !== reqCount) {
+          errors.push(`${prod.name} requiere exactamente ${reqCount} selecciones.`);
+          continue;
+        }
+
+        const resolvedTokens: string[] = [];
+        const resolvedNames: string[] = [];
+        let invalidReason: string | null = null;
+
+        for (const rawTok of cleaned) {
+          const res = resolveTokenLabel(prod, rawTok);
+          if (!res.valid) {
+            invalidReason = res.error || 'Selección inválida.';
+            break;
+          }
+          if (!prod.permite_repetidos && resolvedTokens.includes(res.number)) {
+            invalidReason = `No se permiten números repetidos en ${prod.name} (#${res.number}).`;
+            break;
+          }
+          resolvedTokens.push(res.number);
+          resolvedNames.push(res.name);
+        }
+
+        if (invalidReason) {
+          errors.push(invalidReason);
+          continue;
+        }
+
+        let orderedTokens = resolvedTokens;
+        let orderedNames = resolvedNames;
+        if (!prod.orden_importa) {
+          const paired = resolvedTokens.map((num, idx) => ({num, name: resolvedNames[idx]}));
+          const sortedNums = sortCombinationTokens(resolvedTokens);
+          orderedTokens = sortedNums;
+          orderedNames = sortedNums.map(
+            (n) => paired.find((p) => p.num === n)?.name ?? n
+          );
+        }
+
+        const comboCode = formatPlayCombination(orderedTokens);
+        const gameCode = getProductGameTypeCode(prod);
+        const gameLabel = getProductGameTypeLabel(prod);
+        const comboDisplayName = `${gameCode}: ${orderedNames.join(' · ')}`;
+        const playKey = `${prod.id}-${drawDate}-${drawOpt.draw_time}-${comboCode}`;
+        const alreadyInSlip = plays.find((p) => p.key === playKey)?.amount ?? 0;
+        const maxBet = getEffectiveMaxBet(prod, comboCode);
+
+        if (amt < prod.min_bet || alreadyInSlip + amt > maxBet) {
+          errors.push(
+            `${prod.code} #${comboCode}: monto permitido ${prod.min_bet} a ${maxBet}`
+          );
+          continue;
+        }
+
+        additions.push({
+          key: playKey,
+          product_id: prod.id,
+          product_name: prod.name,
+          product_code: prod.code,
+          game_type_code: gameCode,
+          game_type_name: gameLabel,
+          selections: orderedTokens,
+          draw_date: drawDate,
+          draw_time: drawOpt.draw_time,
+          animal_number: comboCode,
+          animal_name: comboDisplayName,
+          amount: Math.round(amt * 100) / 100,
+          payout_multiplier: prod.payout_multiplier,
+          currency: currencyOverride || prod.currency,
+        });
+      }
+
+      if (additions.length > 0) {
+        setPlays((prev) => {
+          const next = [...prev];
+          for (const add of additions) {
+            const idx = next.findIndex((p) => p.key === add.key);
+            if (idx >= 0) {
+              next[idx] = {
+                ...next[idx],
+                amount: Math.round((next[idx].amount + add.amount) * 100) / 100,
+              };
+            } else {
+              next.push(add);
+            }
+          }
+          return next;
+        });
+        setComboSlots([]);
+      }
+
+      if (errors.length > 0) {
+        setFeedback({type: 'error', text: errors[0]});
+        return false;
+      }
+      return additions.length > 0;
+    },
+    [
+      selectedDrawOptions,
+      tripletaProducts,
+      amountInput,
+      resolveTokenLabel,
+      drawDate,
+      plays,
+      getEffectiveMaxBet,
+      currencyOverride,
+    ]
+  );
+
+  const toggleComboBoardToken = useCallback(
+    (rawToken: string) => {
+      setFeedback(null);
+      const refProd = activeComboProduct;
+      const norm = refProd
+        ? normalizeTokenByFormat(rawToken, refProd.formato_numero, refProd.animal_set)
+        : rawToken.trim();
+      setComboSlots((prev) => {
+        const allowRepeat = Boolean(refProd?.permite_repetidos);
+        if (!allowRepeat && prev.includes(norm)) {
+          return prev.filter((x) => x !== norm);
+        }
+        if (prev.length >= requiredComboCount) {
+          setFeedback({
+            type: 'error',
+            text: `Ya seleccionaste ${requiredComboCount} figuras. Pulsa "Agregar Tripleta" o quita una.`,
+          });
+          return prev;
+        }
+        return [...prev, norm];
+      });
+    },
+    [activeComboProduct, requiredComboCount]
+  );
+
   const addAnimalPlay = useCallback(
     (animalNumbersRaw: string | string[]) => {
       setFeedback(null);
-      const targetDraws = allDrawOptions.filter(
-        (o) => !o.closed && selectedDrawKeys.includes(o.key)
-      );
+      const targetDraws = selectedDrawOptions;
       if (targetDraws.length === 0) {
         setFeedback({type: 'error', text: 'Marca al menos un sorteo disponible en la lista.'});
         return;
@@ -342,32 +679,39 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         .map((r) => r.trim())
         .filter(Boolean);
 
+      const singleDraws = targetDraws.filter((d) => getRequiredSelections(d.product) === 1);
+      const comboDraws = targetDraws.filter((d) => getRequiredSelections(d.product) > 1);
+
+      if (comboDraws.length > 0 && rawList.length === getRequiredSelections(comboDraws[0].product)) {
+        addComboPlay(rawList, comboDraws);
+        if (singleDraws.length === 0) return;
+      } else if (comboDraws.length > 0 && singleDraws.length === 0) {
+        if (rawList.length === 1) {
+          toggleComboBoardToken(rawList[0]);
+          return;
+        }
+        setFeedback({
+          type: 'error',
+          text: `${comboDraws[0].product.name} requiere ${getRequiredSelections(comboDraws[0].product)} selecciones (ej. 05 12 24).`,
+        });
+        return;
+      }
+
       const errors: string[] = [];
       const additions: DraftPlay[] = [];
 
       for (const rawToken of rawList) {
-        for (const drawOpt of targetDraws) {
+        for (const drawOpt of singleDraws) {
           const prod = drawOpt.product;
-          const norm = normalizePlayNumber(rawToken, prod.animal_set);
-          let playNumber = norm;
-          let playName = '';
-
-          if (isTripleProduct(prod)) {
-            if (!/^\d{3}$/.test(norm)) {
-              errors.push(`#${rawToken} inválido para ${prod.name} (usa 000 a 999)`);
-              continue;
-            }
-            playNumber = norm;
-            playName = 'Triple';
-          } else {
-            const animal = prod.animals.find((a) => a.number === norm);
-            if (!animal) {
-              errors.push(`#${norm} no existe en ${prod.name}`);
-              continue;
-            }
-            playNumber = animal.number;
-            playName = animal.name;
+          const resolved = resolveTokenLabel(prod, rawToken);
+          if (!resolved.valid) {
+            errors.push(resolved.error || 'Número inválido.');
+            continue;
           }
+          const playNumber = resolved.number;
+          const playName = isTripleProduct(prod) ? 'Triple' : resolved.name;
+          const gameCode = getProductGameTypeCode(prod);
+          const gameLabel = getProductGameTypeLabel(prod);
 
           const playKey = `${prod.id}-${drawDate}-${drawOpt.draw_time}-${playNumber}`;
           const alreadyInSlip = plays.find((p) => p.key === playKey)?.amount ?? 0;
@@ -381,6 +725,9 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
             product_id: prod.id,
             product_name: prod.name,
             product_code: prod.code,
+            game_type_code: gameCode,
+            game_type_name: gameLabel,
+            selections: [playNumber],
             draw_date: drawDate,
             draw_time: drawOpt.draw_time,
             animal_number: playNumber,
@@ -415,24 +762,55 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       }
     },
     [
-      allDrawOptions,
-      selectedDrawKeys,
+      selectedDrawOptions,
       amountInput,
       drawDate,
       currencyOverride,
       getEffectiveMaxBet,
       plays,
-      centerMode,
+      resolveTokenLabel,
+      addComboPlay,
+      toggleComboBoardToken,
     ]
   );
 
   const handleQuickFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!animalInput.trim()) return;
-    const tokens = animalInput
-      .split(/[\s,;]+/)
+    const raw = animalInput.trim();
+    if (!raw) {
+      if (isComboModeActive && comboSlots.length === requiredComboCount) {
+        addComboPlay(comboSlots);
+      }
+      return;
+    }
+    const tokens = raw
+      .split(/[-,\s;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+
+    if (isComboModeActive) {
+      if (tokens.length === requiredComboCount) {
+        const ok = addComboPlay(tokens);
+        if (ok) setAnimalInput('');
+      } else if (tokens.length === 1) {
+        const nextCombined = [...comboSlots, tokens[0]];
+        if (nextCombined.length === requiredComboCount) {
+          const ok = addComboPlay(nextCombined);
+          if (ok) setAnimalInput('');
+        } else {
+          toggleComboBoardToken(tokens[0]);
+          setAnimalInput('');
+        }
+      } else {
+        setFeedback({
+          type: 'error',
+          text: `Ingresa ${requiredComboCount} números separados por espacio (ej. 05 12 24).`,
+        });
+      }
+      animalInputRef.current?.focus();
+      return;
+    }
+
     addAnimalPlay(tokens);
     setAnimalInput('');
     animalInputRef.current?.focus();
@@ -443,6 +821,42 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     () => plays.reduce((sum, p) => sum + p.amount * p.payout_multiplier, 0),
     [plays]
   );
+
+  const comboPreviewStats = useMemo(() => {
+    if (!activeComboProduct) return null;
+    const amt = Number(amountInput);
+    const validAmt = Number.isFinite(amt) && amt > 0 ? amt : 0;
+    const comboNum =
+      comboSlots.length === requiredComboCount
+        ? formatPlayCombination(sortCombinationTokens(comboSlots))
+        : '';
+    const maxBet = getEffectiveMaxBet(activeComboProduct, comboNum);
+    const refProd = activeComboProduct.producto_referencia_id
+      ? activeProducts.find((p) => p.id === activeComboProduct.producto_referencia_id)
+      : activeComboProduct;
+    const firstSelectedTime = selectedComboDraws[0]?.draw_time;
+    const remainingDrawsCount =
+      refProd && firstSelectedTime
+        ? refProd.draw_times.filter(
+            (t) => t >= firstSelectedTime && !closedSet.has(`${refProd.id}__${t}`)
+          ).length
+        : null;
+    return {
+      product: activeComboProduct,
+      maxBet,
+      potentialPayout: validAmt * activeComboProduct.payout_multiplier,
+      remainingDrawsCount,
+    };
+  }, [
+    activeComboProduct,
+    amountInput,
+    comboSlots,
+    requiredComboCount,
+    getEffectiveMaxBet,
+    activeProducts,
+    selectedComboDraws,
+    closedSet,
+  ]);
 
   const handleSellTicket = useCallback(async () => {
     if (plays.length === 0 || selling) return;
@@ -456,11 +870,13 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           draw_date: p.draw_date,
           draw_time: p.draw_time,
           animal_number: p.animal_number,
+          ...(p.selections && p.selections.length > 0 ? {selections: p.selections} : {}),
           amount: p.amount,
         })),
       });
       setLastSoldTicket(res.ticket);
       setPlays([]);
+      setComboSlots([]);
       setFeedback({
         type: 'success',
         text: `Ticket ${res.ticket.serial} vendido · ${formatMoney(
@@ -573,6 +989,9 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
             product_id: draw.product.id,
             product_name: draw.product.name,
             product_code: draw.product.code,
+            game_type_code: item.game_type_code,
+            game_type_name: item.game_type_name,
+            selections: item.selections,
             draw_date: drawDate,
             draw_time: draw.draw_time,
             animal_number: item.animal_number,
@@ -593,6 +1012,9 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           product_id: item.product_id,
           product_name: prod?.name ?? item.product_name,
           product_code: prod?.code ?? item.product_code,
+          game_type_code: item.game_type_code,
+          game_type_name: item.game_type_name,
+          selections: item.selections,
           draw_date: drawDate,
           draw_time: chosenTime,
           animal_number: item.animal_number,
@@ -613,9 +1035,22 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   };
 
   const countAnimalInSlip = useCallback(
-    (num: string) => plays.filter((p) => p.animal_number === num).length,
+    (num: string) =>
+      plays.filter(
+        (p) =>
+          p.animal_number === num ||
+          (Array.isArray(p.selections) && p.selections.includes(num))
+      ).length,
     [plays]
   );
+
+  const handleBoardClick = (num: string) => {
+    if (isComboModeActive) {
+      toggleComboBoardToken(num);
+    } else {
+      addAnimalPlay(num);
+    }
+  };
 
   if (activeProducts.length === 0) {
     return (
@@ -635,13 +1070,16 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         <div className="grid grid-cols-2 gap-1.5">
           {[boardModel.zero, boardModel.doubleZero].map((entry) => {
             const count = countAnimalInSlip(entry.number);
+            const comboIdx = comboSlots.indexOf(entry.number);
             return (
               <button
                 key={entry.number}
                 type="button"
-                onClick={() => addAnimalPlay(entry.number)}
+                onClick={() => handleBoardClick(entry.number)}
                 className={`flex items-center justify-between rounded-md border px-2.5 py-2 text-left transition-colors ${
-                  count > 0
+                  comboIdx >= 0
+                    ? 'border-amber-400 bg-amber-500/20 text-white ring-1 ring-amber-400/50'
+                    : count > 0
                     ? 'border-emerald-400 bg-emerald-500/20 text-white'
                     : 'border-white/10 bg-[#182032] text-slate-100 hover:border-emerald-400/50 hover:bg-[#1f2940]'
                 }`}
@@ -654,10 +1092,16 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                     {entry.name}
                   </div>
                 </div>
-                {count > 0 && (
-                  <span className="font-mono text-xs font-extrabold text-emerald-300 tabular-nums">
-                    x{count}
+                {comboIdx >= 0 ? (
+                  <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-slate-950">
+                    #{comboIdx + 1}
                   </span>
+                ) : (
+                  count > 0 && (
+                    <span className="font-mono text-xs font-extrabold text-emerald-300 tabular-nums">
+                      x{count}
+                    </span>
+                  )
                 )}
               </button>
             );
@@ -669,13 +1113,16 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           <div className="grid grid-cols-3 gap-1">
             {[...boardModel.main36, ...boardModel.extras].map((animal) => {
               const count = countAnimalInSlip(animal.number);
+              const comboIdx = comboSlots.indexOf(animal.number);
               return (
                 <button
                   key={animal.number}
                   type="button"
-                  onClick={() => addAnimalPlay(animal.number)}
+                  onClick={() => handleBoardClick(animal.number)}
                   className={`flex items-center justify-between rounded border px-2 py-1.5 text-left transition-colors ${
-                    count > 0
+                    comboIdx >= 0
+                      ? 'border-amber-400 bg-amber-500/20 text-white ring-1 ring-amber-400/50'
+                      : count > 0
                       ? 'border-emerald-400 bg-emerald-500/20 text-white'
                       : 'border-white/10 bg-[#182032] text-slate-100 hover:border-emerald-400/50 hover:bg-[#1f2940]'
                   }`}
@@ -688,10 +1135,16 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                       {animal.name}
                     </div>
                   </div>
-                  {count > 0 && (
-                    <span className="ml-1 shrink-0 font-mono text-[10px] font-extrabold text-emerald-300 tabular-nums">
-                      x{count}
+                  {comboIdx >= 0 ? (
+                    <span className="ml-1 shrink-0 rounded bg-amber-400 px-1 py-0.5 font-mono text-[9px] font-extrabold text-slate-950">
+                      #{comboIdx + 1}
                     </span>
+                  ) : (
+                    count > 0 && (
+                      <span className="ml-1 shrink-0 font-mono text-[10px] font-extrabold text-emerald-300 tabular-nums">
+                        x{count}
+                      </span>
+                    )
                   )}
                 </button>
               );
@@ -716,7 +1169,13 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
               type="text"
               value={animalInput}
               onChange={(e) => setAnimalInput(e.target.value)}
-              placeholder="0, 05, 123"
+              placeholder={
+                isComboModeActive
+                  ? '05 12 24'
+                  : centerMode === 'triples'
+                  ? 'Ej. 123'
+                  : '0, 05, 123'
+              }
               className="w-full min-w-0 rounded-md border border-indigo-300/60 bg-[#252a42] px-2.5 py-2 font-mono text-base font-bold text-white placeholder:text-slate-400 focus:border-white focus:outline-none"
             />
           </label>
@@ -747,7 +1206,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           </button>
         </form>
 
-        {/* Filter Bar: Todos + Animalitos / Loterias / Tripleta + M / T / N + Date */}
+        {/* Filter Bar: Todos + Animalitos / Triples / Tripleta (+ Otros) + M / T / N + Date */}
         <div className="space-y-2 border-b border-white/10 bg-[#252940] px-3 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold text-white">
@@ -760,24 +1219,26 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
               Todos
             </label>
 
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {(
                 [
                   {id: 'animalitos', label: 'Animalitos'},
-                  {id: 'loterias', label: 'Loterías'},
+                  {id: 'triples', label: 'Triples'},
                   {id: 'tripleta', label: 'Tripleta'},
+                  ...(otherModeProducts.length > 0
+                    ? [{id: 'otros' as CenterMode, label: 'Otros'}]
+                    : []),
                 ] as {id: CenterMode; label: string}[]
               ).map((m) => (
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => {
-                    setCenterMode(m.id);
-                    if (m.id !== 'loterias') setFilterProductId('all');
-                  }}
+                  onClick={() => switchCenterMode(m.id)}
                   className={`rounded-md border px-2.5 py-1 text-[11px] font-bold transition-colors whitespace-nowrap ${
                     centerMode === m.id
-                      ? 'border-indigo-400 bg-indigo-500 text-white'
+                      ? m.id === 'tripleta'
+                        ? 'border-amber-400 bg-amber-500 text-slate-950'
+                        : 'border-indigo-400 bg-indigo-500 text-white'
                       : 'border-indigo-400/50 bg-transparent text-slate-200 hover:bg-white/10'
                   }`}
                 >
@@ -825,28 +1286,28 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
             </div>
           </div>
 
-          {centerMode === 'loterias' && (
+          {modeProducts.length > 0 && (
             <div className="flex flex-wrap gap-1 pt-1">
               <button
                 type="button"
                 onClick={() => setFilterProductId('all')}
-                className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                className={`rounded px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                   filterProductId === 'all'
                     ? 'bg-emerald-500 text-white'
-                    : 'bg-[#171a2b] text-slate-300'
+                    : 'bg-[#171a2b] text-slate-300 hover:bg-[#1d2238]'
                 }`}
               >
                 Todas
               </button>
-              {activeProducts.map((p) => (
+              {modeProducts.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => setFilterProductId(p.id)}
-                  className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                  className={`rounded px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                     filterProductId === p.id
                       ? 'bg-emerald-500 text-white'
-                      : 'bg-[#171a2b] text-slate-300'
+                      : 'bg-[#171a2b] text-slate-300 hover:bg-[#1d2238]'
                   }`}
                 >
                   {p.name}
@@ -855,47 +1316,215 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
             </div>
           )}
 
-          {centerMode === 'tripleta' && (
-            <div className="rounded bg-indigo-950/70 px-2.5 py-1 text-[11px] text-indigo-200">
-              Modo rápido: escribe 3 números separados por espacio en <strong>No.:</strong> (ej.{' '}
-              <span className="font-mono">05 12 24</span>) y pulsa Enter.
+          {isComboModeActive && (
+            <div className="space-y-2 rounded-lg border border-amber-400/35 bg-[#171c2e] p-2.5 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-amber-300">
+                  Armar {activeComboProduct ? getProductGameTypeLabel(activeComboProduct) : 'Tripleta'} (
+                  {comboSlots.length}/{requiredComboCount})
+                </span>
+                {comboSlots.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setComboSlots([])}
+                    className="font-semibold text-rose-300 hover:text-rose-200 hover:underline"
+                  >
+                    Limpiar selección
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {Array.from({length: requiredComboCount}).map((_, idx) => {
+                  const tok = comboSlots[idx];
+                  const resolvedName =
+                    tok && activeComboProduct
+                      ? resolveTokenLabel(activeComboProduct, tok).name
+                      : null;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled={!tok}
+                      onClick={() =>
+                        tok &&
+                        setComboSlots((prev) => prev.filter((_, slotIdx) => slotIdx !== idx))
+                      }
+                      className={`flex flex-col items-start rounded border px-2 py-1 text-left transition-colors ${
+                        tok
+                          ? 'border-amber-400/60 bg-amber-500/15 text-white hover:bg-rose-500/15'
+                          : 'border-dashed border-white/15 bg-[#111524] text-slate-500'
+                      }`}
+                    >
+                      <span className="font-mono text-xs font-extrabold tabular-nums">
+                        {tok ? `#${tok}` : `Sel. ${idx + 1}`}
+                      </span>
+                      <span className="w-full truncate text-[10px] text-slate-300">
+                        {resolvedName || 'Toca tablero'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {comboPreviewStats && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-1.5 text-[10px] text-slate-300 tabular-nums">
+                  <span>
+                    Cupo máx:{' '}
+                    <strong className="font-mono text-white">
+                      {formatMoney(comboPreviewStats.maxBet, currencyOverride)}
+                    </strong>
+                  </span>
+                  <span>
+                    Premio ({comboPreviewStats.product.payout_multiplier}x):{' '}
+                    <strong className="font-mono text-emerald-300">
+                      {formatMoney(comboPreviewStats.potentialPayout, currencyOverride)}
+                    </strong>
+                  </span>
+                  {comboPreviewStats.remainingDrawsCount !== null && (
+                    <span
+                      className={
+                        comboPreviewStats.remainingDrawsCount < requiredComboCount
+                          ? 'font-semibold text-rose-300'
+                          : 'text-slate-400'
+                      }
+                    >
+                      {comboPreviewStats.remainingDrawsCount} sorteos hoy
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={comboSlots.length !== requiredComboCount}
+                onClick={() => addComboPlay(comboSlots)}
+                className="btn-emerald flex w-full items-center justify-center gap-1.5 rounded-md border border-emerald-400/30 px-3 py-1.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Agregar {activeComboProduct?.game_type_name || 'Tripleta'} al Ticket
+              </button>
             </div>
           )}
         </div>
 
-        {/* Unified Checklist of Draws (Lottery + Draw Hour) */}
-        <div className="max-h-[430px] flex-1 space-y-1 overflow-y-auto px-3 py-2.5">
-          {visibleDrawOptions.map((opt) => {
-            const checked = selectedDrawKeys.includes(opt.key) && !opt.closed;
-            return (
-              <label
-                key={opt.key}
-                className={`flex items-center justify-between rounded px-2 py-1 text-xs transition-colors ${
-                  opt.closed
-                    ? 'cursor-not-allowed text-slate-500 line-through opacity-60'
-                    : checked
-                    ? 'cursor-pointer bg-indigo-500/20 font-bold text-white'
-                    : 'cursor-pointer font-semibold text-slate-200 hover:bg-white/[0.06]'
-                }`}
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <input
-                    type="checkbox"
-                    disabled={opt.closed}
-                    checked={checked}
-                    onChange={() => toggleDrawKey(opt.key)}
-                    className="h-4 w-4 accent-indigo-500"
-                  />
-                  <span className="truncate">
-                    {opt.product.name} {formatDrawTime12h(opt.draw_time)}
-                  </span>
-                </span>
-                <span className="ml-2 shrink-0 font-mono text-[11px] text-slate-400">
-                  {opt.closed ? 'Cerrado' : `${opt.product.payout_multiplier}x`}
-                </span>
-              </label>
-            );
-          })}
+        {/* Grouped Checklist of Draws by Product (producto_nombre ASC, hora_sorteo ASC) */}
+        <div className="max-h-[430px] flex-1 space-y-2 overflow-y-auto px-3 py-2.5">
+          {groupedVisibleDraws.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-white/15 bg-[#171a2b] p-4 text-center text-xs text-slate-300">
+              {centerMode === 'tripleta' ? (
+                <>
+                  No hay loterías de Tripleta configuradas. Ejecuta{' '}
+                  <span className="font-mono text-amber-300">013_mhplay_tripletas_dynamic_products.sql</span>{' '}
+                  o crea una en el catálogo de Productos.
+                </>
+              ) : (
+                'No hay sorteos disponibles para esta categoría.'
+              )}
+            </div>
+          ) : (
+            groupedVisibleDraws.map((group) => {
+              const isCollapsed = Boolean(collapsedProductIds[group.product.id]);
+              const selectedCount = group.openKeys.filter((k) =>
+                selectedDrawKeys.includes(k)
+              ).length;
+              const allGroupChecked =
+                group.openKeys.length > 0 && selectedCount === group.openKeys.length;
+              const isGroupCombo = isTripletaProduct(group.product);
+
+              return (
+                <div
+                  key={group.product.id}
+                  className="overflow-hidden rounded-lg border border-white/10 bg-[#171b2d]"
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#131726] px-2.5 py-2">
+                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        disabled={group.openKeys.length === 0}
+                        checked={allGroupChecked}
+                        onChange={() => toggleProductDraws(group.openKeys)}
+                        title="Seleccionar todas las horas de este producto"
+                        className="h-4 w-4 shrink-0 accent-emerald-500"
+                      />
+                      <span className="truncate text-xs font-bold text-white">
+                        {group.product.name}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums">
+                        · {group.product.payout_multiplier}x · {selectedCount}/{group.openKeys.length}
+                      </span>
+                    </label>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={group.openKeys.length === 0}
+                        onClick={() => toggleProductDraws(group.openKeys)}
+                        className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/15 disabled:opacity-40 whitespace-nowrap"
+                      >
+                        {allGroupChecked ? 'Quitar todo' : 'Todo'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleProductCollapse(group.product.id)}
+                        aria-label={isCollapsed ? 'Expandir horarios' : 'Contraer horarios'}
+                        className="rounded p-0.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {!isCollapsed && (
+                    <div className="divide-y divide-white/[0.04] p-1">
+                      {group.options.map((opt) => {
+                        const checked = selectedDrawKeys.includes(opt.key) && !opt.closed;
+                        return (
+                          <label
+                            key={opt.key}
+                            className={`flex items-center justify-between rounded px-2 py-1 text-xs transition-colors ${
+                              opt.closed
+                                ? 'cursor-not-allowed text-slate-500 line-through opacity-60'
+                                : checked
+                                ? 'cursor-pointer bg-indigo-500/20 font-bold text-white'
+                                : 'cursor-pointer font-medium text-slate-200 hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              <input
+                                type="checkbox"
+                                disabled={opt.closed}
+                                checked={checked}
+                                onChange={() => toggleDrawKey(opt.key)}
+                                className="h-4 w-4 accent-indigo-500"
+                              />
+                              <span className="truncate">
+                                {opt.product.name} ·{' '}
+                                <span className="font-mono tabular-nums">
+                                  {formatDrawTime12h(opt.draw_time)}
+                                </span>
+                              </span>
+                            </span>
+                            <span className="ml-2 shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
+                              {opt.closed
+                                ? 'Cerrado'
+                                : isGroupCombo
+                                ? `3x · ${opt.product.payout_multiplier}x`
+                                : `${opt.product.payout_multiplier}x`}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
 
         {/* Bottom 4 Action Buttons: RESULTADOS | ANULA | PAGAR | TRAER */}
@@ -1019,8 +1648,18 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                 className="grid grid-cols-12 items-center gap-1 py-2 text-xs hover:bg-white/[0.03]"
               >
                 <div className="col-span-5 min-w-0">
-                  <div className="truncate font-bold text-white">
-                    <span className="font-mono text-emerald-300">#{p.animal_number}</span>{' '}
+                  <div className="flex items-center gap-1 truncate font-bold text-white">
+                    {((p.selections && p.selections.length > 1) ||
+                      (p.game_type_code && p.game_type_code !== 'ANIMALITOS')) && (
+                      <span className="shrink-0 rounded bg-amber-500/20 px-1 py-0.5 font-mono text-[9px] font-bold text-amber-300">
+                        {p.game_type_code === 'TRIPLETAS'
+                          ? 'TRIPLETA'
+                          : p.game_type_code}
+                      </span>
+                    )}
+                    <span className="font-mono text-emerald-300">#{p.animal_number}</span>
+                  </div>
+                  <div className="truncate text-[10px] text-slate-300" title={p.animal_name}>
                     {p.animal_name}
                   </div>
                 </div>

@@ -7,6 +7,12 @@ import {
   FiscalDataAccordion,
   type FiscalFormValues,
 } from './FiscalDataAccordion';
+import {
+  GameTypeConfigSection,
+  getDefaultGameTypeConfigForRole,
+  validateGameTypeConfig,
+  type GameTypeConfigValues,
+} from './GameTypeConfigSection';
 
 interface MasterSuperbancasModuleProps {
   onRefreshWorkspace: () => Promise<void>;
@@ -26,6 +32,9 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
   const [creditLimit, setCreditLimit] = useState('50000');
   const [currency, setCurrency] = useState('Bs.');
   const [active, setActive] = useState(true);
+  const [createGameConfig, setCreateGameConfig] = useState<GameTypeConfigValues>(() =>
+    getDefaultGameTypeConfigForRole('superbanca')
+  );
   const [createFiscal, setCreateFiscal] = useState<FiscalFormValues>(EMPTY_FISCAL_FORM);
   const [creating, setCreating] = useState(false);
 
@@ -35,6 +44,9 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
   const [editCreditLimit, setEditCreditLimit] = useState('');
   const [editCurrency, setEditCurrency] = useState('Bs.');
   const [editPassword, setEditPassword] = useState('');
+  const [editGameConfig, setEditGameConfig] = useState<GameTypeConfigValues>(() =>
+    getDefaultGameTypeConfigForRole('superbanca')
+  );
   const [editFiscal, setEditFiscal] = useState<FiscalFormValues>(EMPTY_FISCAL_FORM);
   const [editSaving, setEditSaving] = useState(false);
 
@@ -67,6 +79,11 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
       setMsg({type: 'err', text: 'El límite global de crédito/cupo debe ser mayor a 0.'});
       return;
     }
+    const gameConfigErr = validateGameTypeConfig(createGameConfig);
+    if (gameConfigErr) {
+      setMsg({type: 'err', text: gameConfigErr});
+      return;
+    }
 
     setCreating(true);
     try {
@@ -78,6 +95,10 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
         credit_limit: parsedLimit,
         currency,
         active,
+        comision_animalitos: Number(createGameConfig.comision_animalitos),
+        cupo_animalitos: Number(createGameConfig.cupo_animalitos),
+        comision_triples: Number(createGameConfig.comision_triples),
+        cupo_triples: Number(createGameConfig.cupo_triples),
         razon_social: createFiscal.razon_social.trim() || null,
         rif: createFiscal.rif.trim() || null,
         direccion_fiscal: createFiscal.direccion_fiscal.trim() || null,
@@ -94,6 +115,7 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
       setCreditLimit('50000');
       setCurrency('Bs.');
       setActive(true);
+      setCreateGameConfig(getDefaultGameTypeConfigForRole('superbanca'));
       setCreateFiscal(EMPTY_FISCAL_FORM);
       await Promise.all([loadSuperbancas(), onRefreshWorkspace()]);
     } catch (err) {
@@ -112,6 +134,12 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
     setEditCreditLimit(String(sb.credit_limit));
     setEditCurrency(sb.currency || 'Bs.');
     setEditPassword('');
+    setEditGameConfig({
+      comision_animalitos: String(sb.comision_animalitos ?? 18),
+      cupo_animalitos: String(sb.cupo_animalitos ?? 500000),
+      comision_triples: String(sb.comision_triples ?? 18),
+      cupo_triples: String(sb.cupo_triples ?? 500000),
+    });
     setEditFiscal({
       razon_social: sb.razon_social ?? '',
       rif: sb.rif ?? '',
@@ -129,6 +157,11 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
       setMsg({type: 'err', text: 'El límite global debe ser mayor a 0.'});
       return;
     }
+    const gameConfigErr = validateGameTypeConfig(editGameConfig);
+    if (gameConfigErr) {
+      setMsg({type: 'err', text: gameConfigErr});
+      return;
+    }
     setEditSaving(true);
     setMsg(null);
     try {
@@ -137,6 +170,10 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
         credit_limit: parsedLimit,
         currency: editCurrency,
         password: editPassword.trim() ? editPassword : undefined,
+        comision_animalitos: Number(editGameConfig.comision_animalitos),
+        cupo_animalitos: Number(editGameConfig.cupo_animalitos),
+        comision_triples: Number(editGameConfig.comision_triples),
+        cupo_triples: Number(editGameConfig.cupo_triples),
         razon_social: editFiscal.razon_social.trim(),
         rif: editFiscal.rif.trim(),
         direccion_fiscal: editFiscal.direccion_fiscal.trim(),
@@ -289,6 +326,8 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
           </div>
         </div>
 
+        <GameTypeConfigSection value={createGameConfig} onChange={setCreateGameConfig} compact />
+
         <FiscalDataAccordion value={createFiscal} onChange={setCreateFiscal} />
 
         {msg && (
@@ -391,6 +430,8 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
             </div>
           </div>
 
+          <GameTypeConfigSection value={editGameConfig} onChange={setEditGameConfig} compact />
+
           <FiscalDataAccordion value={editFiscal} onChange={setEditFiscal} />
 
           <div className="flex justify-end">
@@ -428,6 +469,7 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
               <th className="px-4 py-3">Datos Fiscales</th>
               <th className="px-4 py-3">Usuario Admin</th>
               <th className="px-4 py-3 text-right">Límite Global</th>
+              <th className="px-4 py-3 text-right">Comisión / Cupos Base</th>
               <th className="px-4 py-3 text-right">Estructura Subordinada</th>
               <th className="px-4 py-3">Estado</th>
               <th className="px-4 py-3 text-right">Acciones</th>
@@ -436,7 +478,7 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
           <tbody className="divide-y divide-white/[0.06]">
             {superbancas.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
                   No hay Superbancas registradas.
                 </td>
               </tr>
@@ -474,6 +516,14 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
                   <td className="px-4 py-3 font-mono text-slate-200">{sb.username}</td>
                   <td className="px-4 py-3 text-right font-mono font-bold text-white tabular-nums">
                     {formatMoney(sb.credit_limit, sb.currency)}
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono text-[11px] tabular-nums">
+                    <div className="text-emerald-300">
+                      Anim: {(sb.comision_animalitos ?? 18).toFixed(1)}% · {(sb.cupo_animalitos ?? 500000).toLocaleString('es-VE')}
+                    </div>
+                    <div className="text-amber-300">
+                      Trip: {(sb.comision_triples ?? 18).toFixed(1)}% · {(sb.cupo_triples ?? 500000).toLocaleString('es-VE')}
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-right font-mono text-[11px] text-slate-300 tabular-nums">
                     {sb.bancas_count} Bancas · {sb.listeros_count} Listeros · {sb.agencias_count} Agencias

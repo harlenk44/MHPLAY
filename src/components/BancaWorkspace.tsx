@@ -8,6 +8,7 @@ import {
   LogOut,
   Menu,
   Network,
+  Store,
   Ticket as TicketIcon,
   TrendingUp,
   X,
@@ -24,15 +25,17 @@ import {
 import {HierarchyPanel} from './HierarchyPanel';
 import {PremiacionPanel} from './PremiacionPanel';
 import {ProductsPanel} from './ProductsPanel';
+import {TaquillaPOS} from './TaquillaPOS';
 import {
   TicketsAndReportsPanel,
   type ReportCategorySection,
 } from './TicketsAndReportsPanel';
 
-type BancaView = 'jerarquia' | 'premiacion' | 'productos' | 'reportes';
+type BancaView = 'jerarquia' | 'taquilla' | 'premiacion' | 'productos' | 'reportes';
 
 const BANCA_VIEW_TITLES: Record<BancaView, string> = {
   jerarquia: 'Red Jerárquica (Bancas · Listeros · Agencias)',
+  taquilla: 'Taquilla POS (Modo Prueba / Venta Directa)',
   premiacion: 'Premiación y Resultados',
   productos: 'Catálogo de Productos',
   reportes: 'Reportes y Tickets',
@@ -47,6 +50,7 @@ const REPORT_SECTION_TITLES: Record<ReportCategorySection, string> = {
 
 const HASH_TO_ROUTE: Record<string, {view: BancaView; section?: ReportCategorySection}> = {
   '#/jerarquia': {view: 'jerarquia'},
+  '#/taquilla': {view: 'taquilla'},
   '#/premiacion': {view: 'premiacion'},
   '#/productos': {view: 'productos'},
   '#/reportes': {view: 'reportes', section: 'ventas_general'},
@@ -147,6 +151,12 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
       label: 'Red Jerárquica',
       icon: <Network className="h-4 w-4 shrink-0" />,
       visible: permissions.mod_jerarquia,
+    },
+    {
+      id: 'taquilla',
+      label: 'Taquilla POS',
+      icon: <Store className="h-4 w-4 shrink-0" />,
+      visible: true,
     },
     {
       id: 'premiacion',
@@ -393,8 +403,17 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="text-xs font-medium text-slate-300 whitespace-nowrap shrink-0">
-            {currentUser.name} · <span className="font-mono text-emerald-300">{currentUser.code}</span>
+          <div className="flex items-center gap-3 shrink-0">
+            <a
+              href="/taquilla"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 whitespace-nowrap"
+            >
+              <Store className="h-3.5 w-3.5" />
+              Portal Taquilla
+            </a>
+            <div className="text-xs font-medium text-slate-300 whitespace-nowrap">
+              {currentUser.name} · <span className="font-mono text-emerald-300">{currentUser.code}</span>
+            </div>
           </div>
         </header>
 
@@ -412,6 +431,18 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
                   currentUser={currentUser}
                   permissions={permissions}
                   onRefresh={onRefreshWorkspace}
+                />
+              )}
+
+              {activeView === 'taquilla' && (
+                <TaquillaPOS
+                  currentUser={currentUser}
+                  nodes={nodes}
+                  products={products}
+                  printerSettings={printerSettings}
+                  onPrintTicket={onPrintTicket}
+                  onTicketSold={onBumpRefresh}
+                  onOpenResultsTab={() => navigateToView('premiacion')}
                 />
               )}
 

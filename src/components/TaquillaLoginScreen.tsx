@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Lock, Store, User} from 'lucide-react';
+import {Building2, Lock, Store, User} from 'lucide-react';
 import {api, setAuthToken} from '../lib/api';
 import type {HierarchyNode} from '../shared/animalitos';
 import {PWAInstallButton} from './InstallTaquillaModal';
@@ -51,7 +51,14 @@ export const TaquillaLoginScreen: React.FC<TaquillaLoginScreenProps> = ({
             MHplay Taquilla
           </span>
         </div>
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <a
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] whitespace-nowrap"
+          >
+            <Building2 className="h-3.5 w-3.5 text-slate-300" />
+            Panel de Banca
+          </a>
           <PWAInstallButton onOpenInstallGuide={onOpenInstallModal} />
         </div>
       </header>

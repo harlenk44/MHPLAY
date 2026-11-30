@@ -509,7 +509,10 @@ BEGIN
     'ok', TRUE,
     'target_node_id', v_target_id,
     'updated_count', v_updated_count,
-    'clamped_count', v_clamped_count
+    'clamped_count', v_clamped_count,
+    'sync_applied', TRUE,
+    'synced_commission_pct', ROUND(GREATEST(0, LEAST(100, COALESCE(p_porcentaje, 0))), 2),
+    'synced_max_bet_limit', ROUND(GREATEST(1, COALESCE(p_monto_maximo, 500000)), 2)
   );
 END;
 $$;
@@ -658,7 +661,10 @@ BEGIN
     'ok', TRUE,
     'target_node_id', v_target_id,
     'updated_count', v_updated_count,
-    'clamped_count', v_clamped_count
+    'clamped_count', v_clamped_count,
+    'sync_applied', TRUE,
+    'synced_commission_pct', CASE WHEN v_updated_count > 0 THEN ROUND(v_sum_pct / v_updated_count, 2) ELSE NULL END,
+    'synced_max_bet_limit', CASE WHEN v_updated_count > 0 THEN ROUND(v_sum_max / v_updated_count, 2) ELSE NULL END
   );
 END;
 $$;

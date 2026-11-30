@@ -23,7 +23,10 @@ import {
   ROLE_LABELS,
   formatDrawTime12h,
   getLocalTodayISO,
+  getProductGameTypeCode,
+  isTerminalProduct,
   isTripleProduct,
+  isTripletaProduct,
   normalizePlayNumber,
   type CuposStatusResponse,
   type EffectivePermissions,
@@ -37,6 +40,12 @@ import {
   FiscalDataAccordion,
   type FiscalFormValues,
 } from './FiscalDataAccordion';
+import {
+  GameTypeConfigSection,
+  getDefaultGameTypeConfigForRole,
+  validateGameTypeConfig,
+  type GameTypeConfigValues,
+} from './GameTypeConfigSection';
 
 interface HierarchyPanelProps {
   nodes: HierarchyNode[];
@@ -70,16 +79,18 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [commissionPct, setCommissionPct] = useState('15');
-  const [maxBetLimit, setMaxBetLimit] = useState('5000');
+  const [createGameConfig, setCreateGameConfig] = useState<GameTypeConfigValues>(() =>
+    getDefaultGameTypeConfigForRole(allowedChildRoles[0] || 'agencia')
+  );
   const [createFiscal, setCreateFiscal] = useState<FiscalFormValues>(EMPTY_FISCAL_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [editNode, setEditNode] = useState<HierarchyNode | null>(null);
   const [editName, setEditName] = useState('');
-  const [editCommissionPct, setEditCommissionPct] = useState('');
-  const [editMaxBetLimit, setEditMaxBetLimit] = useState('');
+  const [editGameConfig, setEditGameConfig] = useState<GameTypeConfigValues>(() =>
+    getDefaultGameTypeConfigForRole('agencia')
+  );
   const [editPassword, setEditPassword] = useState('');
   const [editFiscal, setEditFiscal] = useState<FiscalFormValues>(EMPTY_FISCAL_FORM);
   const [editSaving, setEditSaving] = useState(false);
@@ -398,9 +409,11 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
 
   const filteredCorpProducts = useMemo(() => {
     return products.filter((p) => {
-      if (corpTipoJuegoFilter === 'ANIMAL' && isTripleProduct(p)) return false;
-      if (corpTipoJuegoFilter === 'TRIPLE' && !isTripleProduct(p)) return false;
-      return true;
+      if (corpTipoJuegoFilter === 'TODOS') return true;
+      const code = getProductGameTypeCode(p);
+      if (corpTipoJuegoFilter === 'ANIMAL') return code === 'ANIMALITOS';
+      if (corpTipoJuegoFilter === 'TRIPLE') return code === 'TRIPLES';
+      return code === corpTipoJuegoFilter;
     });
   }, [products, corpTipoJuegoFilter]);
 
@@ -517,9 +530,19 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
         res.clamped_count > 0
           ? ` (${res.clamped_count} regla(s) subordinada(s) ajustada(s) por Candado Jerárquico)`
           : '';
-      setTopeSuccess(
-        `Regla guardada para ${targetScopeInfo.level}: ${targetScopeInfo.name}.${clampNote}`
-      );
+      if (res.target_node_id !== null && res.sync_applied !== true) {
+        setTopeError(
+          'Regla por producto guardada, pero falta ejecutar la migración 011_mhplay_sync_usuarios_corporate.sql en el SQL Editor de Supabase para sincronizar Comisión y Tope Jugada en la tabla superior.'
+        );
+      } else {
+        const syncNote =
+          res.target_node_id !== null && res.sync_applied
+            ? ` · Tabla de usuarios sincronizada (${res.synced_commission_pct ?? 0}% · Tope Bs. ${Number(res.synced_max_bet_limit ?? 0).toLocaleString('es-VE')})`
+            : '';
+        setTopeSuccess(
+          `Regla guardada para ${targetScopeInfo.level}: ${targetScopeInfo.name}.${syncNote}${clampNote}`
+        );
+      }
       await Promise.all([loadTopesAndStatus(), onRefresh()]);
     } catch (err) {
       setTopeError(err instanceof Error ? err.message : 'Error al guardar.');
@@ -568,9 +591,19 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
         res.clamped_count > 0
           ? ` · ${res.clamped_count} subordinado(s) ajustado(s) por candado`
           : '';
-      setTopeSuccess(
-        `Se guardaron ${res.updated_count} cambio(s) en ${targetScopeInfo.level}: ${targetScopeInfo.name}${clampNote}.`
-      );
+      if (res.target_node_id !== null && res.sync_applied !== true) {
+        setTopeError(
+          `Se guardaron ${res.updated_count} cambio(s) en productos, pero falta ejecutar la migración 011_mhplay_sync_usuarios_corporate.sql en el SQL Editor de Supabase para sincronizar Comisión y Tope Jugada en la tabla superior.`
+        );
+      } else {
+        const syncNote =
+          res.target_node_id !== null && res.sync_applied
+            ? ` · Tabla de usuarios sincronizada (${res.synced_commission_pct ?? 0}% · Tope Bs. ${Number(res.synced_max_bet_limit ?? 0).toLocaleString('es-VE')})`
+            : '';
+        setTopeSuccess(
+          `Se guardaron ${res.updated_count} cambio(s) en ${targetScopeInfo.level}: ${targetScopeInfo.name}${syncNote}${clampNote}.`
+        );
+      }
       await Promise.all([loadTopesAndStatus(), onRefresh()]);
     } catch (err) {
       setTopeError(err instanceof Error ? err.message : 'Error al guardar los cambios.');
@@ -675,9 +708,19 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
         res.clamped_count > 0
           ? ` · ${res.clamped_count} regla(s) subordinada(s) ajustada(s) por Candado Jerárquico`
           : '';
-      setTopeSuccess(
-        `Configuración masiva aplicada a ${targetScopeInfo.level} (${targetScopeInfo.name}): ${res.updated_count} regla(s) actualizada(s)${clampMsg}.`
-      );
+      if (res.target_node_id !== null && res.sync_applied !== true) {
+        setTopeError(
+          `Configuración masiva aplicada (${res.updated_count} reglas), pero falta ejecutar la migración 011_mhplay_sync_usuarios_corporate.sql en el SQL Editor de Supabase para actualizar Comisión y Tope Jugada en la tabla superior.`
+        );
+      } else {
+        const syncNote =
+          res.target_node_id !== null && res.sync_applied
+            ? ` · Tabla de usuarios sincronizada (${res.synced_commission_pct ?? 0}% · Tope Bs. ${Number(res.synced_max_bet_limit ?? 0).toLocaleString('es-VE')})`
+            : '';
+        setTopeSuccess(
+          `Configuración masiva aplicada a ${targetScopeInfo.level} (${targetScopeInfo.name}): ${res.updated_count} regla(s) actualizada(s)${syncNote}${clampMsg}.`
+        );
+      }
       await Promise.all([loadTopesAndStatus(), onRefresh()]);
     } catch (err) {
       setTopeError(err instanceof Error ? err.message : 'Error al aplicar configuración rápida.');
@@ -857,8 +900,13 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
     setRole(targetRole);
     const defaultParents = getStrictParentsForRole(targetRole);
     setParentId(defaultParents[0]?.id ?? 0);
-    setCommissionPct(targetRole === 'banca' ? '10' : targetRole === 'listero' ? '5' : '15');
-    setMaxBetLimit(targetRole === 'banca' ? '20000' : targetRole === 'listero' ? '10000' : '5000');
+    setCreateGameConfig(
+      getDefaultGameTypeConfigForRole(
+        targetRole === 'banca' || targetRole === 'listero' || targetRole === 'agencia'
+          ? targetRole
+          : 'agencia'
+      )
+    );
     setCreateFiscal(EMPTY_FISCAL_FORM);
     setError(null);
     setShowCreateModal(true);
@@ -866,6 +914,16 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    const validationError = validateGameTypeConfig(createGameConfig);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    const comAni = Number(createGameConfig.comision_animalitos);
+    const cupoAni = Number(createGameConfig.cupo_animalitos);
+    const comTri = Number(createGameConfig.comision_triples);
+    const cupoTri = Number(createGameConfig.cupo_triples);
+
     setError(null);
     setSubmitting(true);
     try {
@@ -875,8 +933,12 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
         parent_id: parentId,
         username,
         password,
-        commission_pct: Number(commissionPct),
-        max_bet_limit: Number(maxBetLimit),
+        commission_pct: comAni,
+        max_bet_limit: Math.max(cupoAni, cupoTri),
+        comision_animalitos: comAni,
+        cupo_animalitos: cupoAni,
+        comision_triples: comTri,
+        cupo_triples: cupoTri,
         razon_social: createFiscal.razon_social.trim() || null,
         rif: createFiscal.rif.trim() || null,
         direccion_fiscal: createFiscal.direccion_fiscal.trim() || null,
@@ -887,7 +949,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
       setUsername('');
       setPassword('');
       setCreateFiscal(EMPTY_FISCAL_FORM);
-      await onRefresh();
+      await Promise.all([onRefresh(), loadTopesAndStatus()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al crear el nivel.');
     } finally {
@@ -898,8 +960,12 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
   const openEditModal = (node: HierarchyNode) => {
     setEditNode(node);
     setEditName(node.name);
-    setEditCommissionPct(String(node.commission_pct));
-    setEditMaxBetLimit(String(node.max_bet_limit));
+    setEditGameConfig({
+      comision_animalitos: String(node.comision_animalitos ?? node.commission_pct),
+      cupo_animalitos: String(node.cupo_animalitos ?? node.max_bet_limit),
+      comision_triples: String(node.comision_triples ?? node.commission_pct),
+      cupo_triples: String(node.cupo_triples ?? node.max_bet_limit),
+    });
     setEditPassword('');
     setEditFiscal({
       razon_social: node.razon_social ?? '',
@@ -913,13 +979,27 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
   const handleSaveEditNode = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editNode) return;
+    const validationError = validateGameTypeConfig(editGameConfig);
+    if (validationError) {
+      setEditError(validationError);
+      return;
+    }
+    const comAni = Number(editGameConfig.comision_animalitos);
+    const cupoAni = Number(editGameConfig.cupo_animalitos);
+    const comTri = Number(editGameConfig.comision_triples);
+    const cupoTri = Number(editGameConfig.cupo_triples);
+
     setEditError(null);
     setEditSaving(true);
     try {
       await api.updateNode(editNode.id, {
         name: editName.trim(),
-        commission_pct: Number(editCommissionPct),
-        max_bet_limit: Number(editMaxBetLimit),
+        commission_pct: comAni,
+        max_bet_limit: Math.max(cupoAni, cupoTri),
+        comision_animalitos: comAni,
+        cupo_animalitos: cupoAni,
+        comision_triples: comTri,
+        cupo_triples: cupoTri,
         password: editPassword.trim() ? editPassword : undefined,
         razon_social: editFiscal.razon_social.trim(),
         rif: editFiscal.rif.trim(),
@@ -927,7 +1007,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
         telefono_contacto: editFiscal.telefono_contacto.trim(),
       });
       setEditNode(null);
-      await onRefresh();
+      await Promise.all([onRefresh(), loadTopesAndStatus()]);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'No se pudo actualizar la cuenta.');
     } finally {
@@ -1222,10 +1302,24 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                   </td>
                   <td className="px-4 py-3.5 font-mono text-xs text-slate-200">{node.username}</td>
                   <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-slate-100 tabular-nums">
-                    {node.commission_pct.toFixed(1)}%
+                    <div>
+                      <span className="text-[10px] text-emerald-300">A: </span>
+                      {(node.comision_animalitos ?? node.commission_pct).toFixed(1)}%
+                    </div>
+                    <div className="text-[11px] text-amber-200/90">
+                      <span className="text-[10px] text-amber-300">T: </span>
+                      {(node.comision_triples ?? node.commission_pct).toFixed(1)}%
+                    </div>
                   </td>
                   <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-200 tabular-nums">
-                    Bs. {node.max_bet_limit.toLocaleString('es-VE')}
+                    <div>
+                      <span className="text-[10px] text-emerald-300">A: </span>
+                      Bs. {(node.cupo_animalitos ?? node.max_bet_limit).toLocaleString('es-VE')}
+                    </div>
+                    <div className="text-[11px] text-amber-200/90">
+                      <span className="text-[10px] text-amber-300">T: </span>
+                      Bs. {(node.cupo_triples ?? node.max_bet_limit).toLocaleString('es-VE')}
+                    </div>
                   </td>
                   <td className="px-4 py-3.5 text-xs">
                     {node.role !== 'agencia' ? (
@@ -1598,6 +1692,8 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 <option value="TODOS">TODOS</option>
                 <option value="ANIMAL">ANIMALITOS</option>
                 <option value="TRIPLE">TRIPLES</option>
+                <option value="TRIPLETAS">TRIPLETAS</option>
+                <option value="TERMINALES">TERMINALES</option>
               </select>
               <span className="ml-2 text-xs text-slate-400 tabular-nums">
                 Mostrando {filteredCorpProducts.length} loterías activas
@@ -1656,6 +1752,9 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
               <tbody className="divide-y divide-white/[0.06]">
                 {filteredCorpProducts.flatMap((p) => {
                   const isTriple = isTripleProduct(p);
+                  const isTripleta = isTripletaProduct(p);
+                  const isTerminal = isTerminalProduct(p);
+                  const gameCode = getProductGameTypeCode(p);
                   const monedas =
                     corpMonedaFilter === 'TODAS' ? ['BOLIVARES', 'DOLARES'] : [corpMonedaFilter];
                   return monedas.map((moneda) => {
@@ -1703,12 +1802,24 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                isTriple
+                                isTripleta
+                                  ? 'bg-indigo-500/20 text-indigo-300'
+                                  : isTriple
                                   ? 'bg-amber-500/20 text-amber-300'
+                                  : isTerminal
+                                  ? 'bg-sky-500/20 text-sky-300'
                                   : 'bg-emerald-500/15 text-emerald-300'
                               }`}
                             >
-                              {isTriple ? 'TRIPLE' : 'ANIMAL'}
+                              {isTripleta
+                                ? 'TRIPLETA'
+                                : isTriple
+                                ? 'TRIPLE'
+                                : isTerminal
+                                ? 'TERMINAL'
+                                : gameCode === 'ANIMALITOS'
+                                ? 'ANIMAL'
+                                : gameCode}
                             </span>
                             <span>{p.name}</span>
                           </div>
@@ -2012,8 +2123,8 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
 
       {/* Create Node Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-          <div className="glass-surface w-full max-w-lg rounded-xl border border-white/15 p-6 text-slate-100 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-xs">
+          <div className="glass-surface my-auto w-full max-w-xl rounded-xl border border-white/15 p-6 text-slate-100 shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <h3 className="font-display text-lg font-bold text-white">
                 Registrar {ROLE_LABELS[role]}
@@ -2038,11 +2149,12 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                       setRole(nextRole);
                       const nextParents = getStrictParentsForRole(nextRole);
                       setParentId(nextParents[0]?.id ?? 0);
-                      setCommissionPct(
-                        nextRole === 'banca' ? '10' : nextRole === 'listero' ? '5' : '15'
-                      );
-                      setMaxBetLimit(
-                        nextRole === 'banca' ? '20000' : nextRole === 'listero' ? '10000' : '5000'
+                      setCreateGameConfig(
+                        getDefaultGameTypeConfigForRole(
+                          nextRole === 'banca' || nextRole === 'listero' || nextRole === 'agencia'
+                            ? nextRole
+                            : 'agencia'
+                        )
                       );
                       setError(null);
                     }}
@@ -2133,34 +2245,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300">Comisión (%)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min={0}
-                    max={100}
-                    required
-                    value={commissionPct}
-                    onChange={(e) => setCommissionPct(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Tope máximo por jugada
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={maxBetLimit}
-                    onChange={(e) => setMaxBetLimit(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
-                  />
-                </div>
-              </div>
+              <GameTypeConfigSection value={createGameConfig} onChange={setCreateGameConfig} />
 
               <FiscalDataAccordion value={createFiscal} onChange={setCreateFiscal} />
 
@@ -2194,7 +2279,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
       {/* Edit Node Modal */}
       {editNode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-xs">
-          <div className="glass-surface my-auto w-full max-w-lg rounded-xl border border-white/15 p-6 text-slate-100 shadow-2xl">
+          <div className="glass-surface my-auto w-full max-w-xl rounded-xl border border-white/15 p-6 text-slate-100 shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div>
                 <h3 className="font-display text-lg font-bold text-white">
@@ -2228,34 +2313,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300">Comisión (%)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min={0}
-                    max={100}
-                    required
-                    value={editCommissionPct}
-                    onChange={(e) => setEditCommissionPct(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Tope máximo por jugada
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={editMaxBetLimit}
-                    onChange={(e) => setEditMaxBetLimit(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
-                  />
-                </div>
-              </div>
+              <GameTypeConfigSection value={editGameConfig} onChange={setEditGameConfig} />
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300">

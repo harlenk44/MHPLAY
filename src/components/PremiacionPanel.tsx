@@ -5,7 +5,10 @@ import {
   formatDrawTime12h,
   formatMoney,
   getLocalTodayISO,
+  isTerminalProduct,
   isTripleProduct,
+  isTripletaProduct,
+  normalizeTerminalNumber,
   normalizeTripleNumber,
   type DrawResult,
   type LotteryProduct,
@@ -57,6 +60,12 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
     loadDraws(filterDate);
   }, [filterDate]);
 
+  const isDerivedCascadeProduct = Boolean(selectedProduct?.producto_referencia_id);
+  const publishableProducts = useMemo(
+    () => products.filter((p) => !isTripletaProduct(p) || !p.producto_referencia_id),
+    [products]
+  );
+
   useEffect(() => {
     if (!selectedProduct) return;
     if (!selectedProduct.draw_times.includes(drawTime)) {
@@ -66,6 +75,10 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
       if (!/^\d{1,3}$/.test(winningNumber.trim())) {
         setWinningNumber('000');
       }
+    } else if (isTerminalProduct(selectedProduct)) {
+      if (!/^\d{1,2}$/.test(winningNumber.trim())) {
+        setWinningNumber('00');
+      }
     } else if (!selectedProduct.animals.some((a) => a.number === winningNumber)) {
       setWinningNumber(selectedProduct.animals[0]?.number ?? '0');
     }
@@ -73,13 +86,19 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProduct) return;
+    if (!selectedProduct || isDerivedCascadeProduct) return;
     setError(null);
     const finalWinningNumber = isTripleProduct(selectedProduct)
       ? normalizeTripleNumber(winningNumber)
+      : isTerminalProduct(selectedProduct)
+      ? normalizeTerminalNumber(winningNumber)
       : winningNumber;
     if (isTripleProduct(selectedProduct) && !/^\d{3}$/.test(finalWinningNumber)) {
       setError('Ingresa un triple ganador válido de 3 dígitos (000 a 999).');
+      return;
+    }
+    if (isTerminalProduct(selectedProduct) && !/^\d{2}$/.test(finalWinningNumber)) {
+      setError('Ingresa un terminal ganador válido de 2 dígitos (00 a 99).');
       return;
     }
     setSubmitting(true);
@@ -138,7 +157,7 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
                 onChange={(e) => setSelectedProductId(Number(e.target.value))}
                 className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 text-sm text-white focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
               >
-                {products.map((p) => (
+                {publishableProducts.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} ({p.payout_multiplier}x)
                   </option>
@@ -175,7 +194,11 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-300">
-                {isTripleProduct(selectedProduct) ? 'Triple Ganador (000–999)' : 'Animalito Ganador'}
+                {isTripleProduct(selectedProduct)
+                  ? 'Triple Ganador (000–999)'
+                  : isTerminalProduct(selectedProduct)
+                  ? 'Terminal Ganador (00–99)'
+                  : 'Animalito Ganador'}
               </label>
               {isTripleProduct(selectedProduct) ? (
                 <input
@@ -188,6 +211,19 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
                     setWinningNumber(e.target.value.replace(/\D/g, '').slice(0, 3))
                   }
                   placeholder="Ej. 123"
+                  className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm font-bold tracking-widest text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
+                />
+              ) : isTerminalProduct(selectedProduct) ? (
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={2}
+                  required
+                  value={winningNumber}
+                  onChange={(e) =>
+                    setWinningNumber(e.target.value.replace(/\D/g, '').slice(0, 2))
+                  }
+                  placeholder="Ej. 45"
                   className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-sm font-bold tracking-widest text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25"
                 />
               ) : (
@@ -204,6 +240,12 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
                 </select>
               )}
             </div>
+          </div>
+
+          <div className="rounded-lg border border-sky-400/25 bg-sky-500/10 px-3.5 py-2 text-[11px] text-sky-200">
+            Al publicar un resultado oficial de lotería base (ej. Lotto Activo, La Granjita,
+            Guácharo Activo), el motor evalúa automáticamente tanto jugadas directas como
+            <strong> Tripletas y Terminales</strong> vinculados en cascada.
           </div>
 
           {error && (
@@ -230,7 +272,7 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || isDerivedCascadeProduct}
               className="btn-emerald inline-flex items-center gap-2 rounded-lg border border-emerald-400/30 px-5 py-2.5 text-xs font-semibold text-white transition-all disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               <Award className="h-4 w-4" />

@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Building2, Database, Lock, RefreshCw, ShieldCheck, User} from 'lucide-react';
+import {Building2, Database, Lock, RefreshCw, ShieldCheck, Store, User} from 'lucide-react';
 import {api, setAuthToken} from '../lib/api';
 import type {HierarchyNode} from '../shared/animalitos';
 
@@ -80,9 +80,18 @@ export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
             MHplay
           </span>
         </div>
-        <span className="text-xs font-medium text-slate-400 whitespace-nowrap shrink-0">
-          Consola Administrativa
-        </span>
+        <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
+          <span className="hidden text-xs font-medium text-slate-400 sm:inline">
+            Consola Administrativa
+          </span>
+          <a
+            href="/taquilla"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25"
+          >
+            <Store className="h-3.5 w-3.5" />
+            Abrir Taquilla POS
+          </a>
+        </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-5xl flex-1 items-center px-6 py-10">

@@ -119,18 +119,40 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
         {Array.from(grouped.entries()).map(([header, items]) => (
           <div key={header}>
             <div className="text-[10px] font-bold">{header}</div>
-            <div className="mt-1 space-y-0.5 tabular-nums">
-              {items.map((item) => (
-                <div key={item.id} className="flex justify-between gap-2 text-[11px]">
-                  <span className="truncate">
-                    #{item.animal_number} {item.animal_name}
-                    {item.is_winner === 1 ? ' *GANO*' : ''}
-                  </span>
-                  <span className="shrink-0 font-semibold">
-                    {ticket.currency} {item.amount.toFixed(2)}
-                  </span>
-                </div>
-              ))}
+            <div className="mt-1 space-y-1 tabular-nums">
+              {items.map((item) => {
+                const isMulti =
+                  (Array.isArray(item.selections) && item.selections.length > 1) ||
+                  item.game_type_code === 'TRIPLETAS';
+                const showTypeBadge =
+                  Boolean(item.game_type_code) && item.game_type_code !== 'ANIMALITOS';
+                const typeTag =
+                  item.game_type_code === 'TRIPLETAS'
+                    ? 'TRIPLETA'
+                    : item.game_type_code || '';
+                return (
+                  <div key={item.id} className="text-[11px]">
+                    <div className="flex justify-between gap-2">
+                      <span className={isMulti ? 'font-bold break-words' : 'truncate'}>
+                        {showTypeBadge && (
+                          <span className="mr-1 font-bold">[{typeTag}]</span>
+                        )}
+                        #{item.animal_number}
+                        {!isMulti && ` ${item.animal_name}`}
+                        {item.is_winner === 1 ? ' *GANO*' : ''}
+                      </span>
+                      <span className="shrink-0 font-semibold">
+                        {ticket.currency} {item.amount.toFixed(2)}
+                      </span>
+                    </div>
+                    {isMulti && (
+                      <div className="pl-1 text-[9px] leading-tight text-slate-700 break-words">
+                        {item.animal_name} ({item.payout_multiplier}x)
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         ))}

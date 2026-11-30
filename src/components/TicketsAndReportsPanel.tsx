@@ -21,6 +21,8 @@ import {
   formatDrawTime12h,
   formatMoney,
   getLocalTodayISO,
+  getProductGameTypeCode,
+  getProductGameTypeLabel,
   type DrawResult,
   type EffectivePermissions,
   type HierarchyNode,
@@ -306,6 +308,8 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
           product_id: p.id,
           code: p.code,
           name: p.name,
+          game_type_code: getProductGameTypeCode(p),
+          game_type_name: getProductGameTypeLabel(p),
           plays_count: 0,
           gross_sales: 0,
           prizes_generated: 0,
@@ -315,10 +319,15 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
       for (const t of scopedSalesTickets) {
         if (!ticketMatchesHierarchy(t)) continue;
         for (const item of t.items) {
+          const matchedProd = products.find((p) => p.id === item.product_id);
           const existing = map.get(item.product_id) ?? {
             product_id: item.product_id,
             code: item.product_code,
             name: item.product_name,
+            game_type_code:
+              item.game_type_code ?? (matchedProd ? getProductGameTypeCode(matchedProd) : 'ANIMALITOS'),
+            game_type_name:
+              item.game_type_name ?? (matchedProd ? getProductGameTypeLabel(matchedProd) : 'Animalitos'),
             plays_count: 0,
             gross_sales: 0,
             prizes_generated: 0,
@@ -339,7 +348,10 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
     const q = productSearch.trim().toLowerCase();
     if (!q) return base;
     return base.filter(
-      (p) => p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q)
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.code.toLowerCase().includes(q) ||
+        (p.game_type_name || '').toLowerCase().includes(q)
     );
   }, [
     activeHierarchyRootId,
@@ -493,10 +505,11 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
 
   const exportCsvProducts = () => {
     if (!permissions.rep_exportar_csv) return;
-    const headers = ['Codigo', 'Producto', 'Jugadas', 'Total_Jugado', 'Premios', 'Saldo_Neto'];
+    const headers = ['Codigo', 'Producto', 'Tipo_Juego', 'Jugadas', 'Total_Jugado', 'Premios', 'Saldo_Neto'];
     const rows = productBreakdownRows.map((p) => [
       p.code,
       `"${p.name.replace(/"/g, '""')}"`,
+      `"${(p.game_type_name || 'Animalitos').replace(/"/g, '""')}"`,
       p.plays_count,
       p.gross_sales.toFixed(2),
       p.prizes_generated.toFixed(2),
@@ -1159,10 +1172,27 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                         return (
                           <tr key={p.product_id} className="transition-colors hover:bg-white/[0.03]">
                             <td className="px-4 py-3.5 font-sans font-semibold text-white">
-                              {p.name}{' '}
-                              <span className="font-mono text-[11px] font-normal text-slate-400">
-                                ({p.code})
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>{p.name}</span>
+                                <span className="font-mono text-[11px] font-normal text-slate-400">
+                                  ({p.code})
+                                </span>
+                                {(p.game_type_name || p.game_type_code) && (
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                      p.game_type_code === 'TRIPLETAS'
+                                        ? 'bg-amber-500/20 text-amber-300'
+                                        : p.game_type_code === 'TRIPLES'
+                                        ? 'bg-indigo-500/20 text-indigo-300'
+                                        : p.game_type_code === 'TERMINALES'
+                                        ? 'bg-sky-500/20 text-sky-300'
+                                        : 'bg-emerald-500/15 text-emerald-300'
+                                    }`}
+                                  >
+                                    {p.game_type_name || p.game_type_code}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-4 py-3.5 text-right text-slate-200">{p.plays_count}</td>
                             <td className="px-4 py-3.5 text-right font-semibold text-white">
@@ -1268,18 +1298,43 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                         </div>
                       </td>
                       <td className="max-w-xs px-4 py-3.5 text-slate-300">
-                        <div className="truncate">
-                          {t.items.length} jugada{t.items.length === 1 ? '' : 's'}:{' '}
-                          {t.items
-                            .slice(0, 3)
-                            .map(
-                              (i) =>
-                                `${i.product_code} #${i.animal_number} (${formatDrawTime12h(
+                        <div className="space-y-0.5">
+                          <div className="truncate font-medium">
+                            {t.items.length} jugada{t.items.length === 1 ? '' : 's'}:{' '}
+                            {t.items
+                              .slice(0, 3)
+                              .map((i) => {
+                                const isMulti =
+                                  (Array.isArray(i.selections) && i.selections.length > 1) ||
+                                  i.game_type_code === 'TRIPLETAS';
+                                const prefix = isMulti ? `[${i.game_type_code || 'COMB'}] ` : '';
+                                return `${prefix}${i.product_code} #${i.animal_number} (${formatDrawTime12h(
                                   i.draw_time
-                                )})`
-                            )
-                            .join(', ')}
-                          {t.items.length > 3 ? ` +${t.items.length - 3}` : ''}
+                                )})`;
+                              })
+                              .join(', ')}
+                            {t.items.length > 3 ? ` +${t.items.length - 3}` : ''}
+                          </div>
+                          {t.items.some((i) => Array.isArray(i.selections) && i.selections.length > 1) && (
+                            <div className="flex flex-wrap gap-1">
+                              {t.items
+                                .filter((i) => Array.isArray(i.selections) && i.selections.length > 1)
+                                .slice(0, 2)
+                                .map((i) => (
+                                  <span
+                                    key={i.id}
+                                    className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200"
+                                  >
+                                    TRIPLETA #{i.animal_number}
+                                    {Array.isArray(i.hits) && i.hits.length > 0 && (
+                                      <span className="text-emerald-300">
+                                        ({i.hits.length}/{i.selections?.length})
+                                      </span>
+                                    )}
+                                  </span>
+                                ))}
+                            </div>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3.5 text-right font-mono font-semibold text-white tabular-nums">
@@ -1475,35 +1530,68 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
               <div className="space-y-3">
                 <div className="text-xs font-semibold text-slate-300">Jugadas registradas</div>
                 <div className="divide-y divide-white/[0.08] rounded-lg border border-white/10 bg-[#0b131b]">
-                  {selectedTicket.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between px-3 py-2 text-xs"
-                    >
-                      <div>
-                        <div className="font-semibold text-white">
-                          #{item.animal_number} {item.animal_name}
-                          {item.is_winner === 1 && (
-                            <span className="ml-1.5 font-bold text-emerald-400">GANADOR</span>
+                  {selectedTicket.items.map((item) => {
+                    const isMulti =
+                      (Array.isArray(item.selections) && item.selections.length > 1) ||
+                      item.game_type_code === 'TRIPLETAS';
+                    const hitsSet = new Set(item.hits || []);
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-start justify-between gap-2 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold text-white">
+                            {item.game_type_code && item.game_type_code !== 'ANIMALITOS' && (
+                              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                                {item.game_type_name || item.game_type_code}
+                              </span>
+                            )}
+                            <span>
+                              #{item.animal_number} {!isMulti && item.animal_name}
+                            </span>
+                            {item.is_winner === 1 && (
+                              <span className="font-bold text-emerald-400">GANADOR</span>
+                            )}
+                          </div>
+                          {isMulti && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              {(item.selections || []).map((sel) => (
+                                <span
+                                  key={sel}
+                                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                    hitsSet.has(sel)
+                                      ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                                      : 'border-white/15 bg-white/[0.05] text-slate-300'
+                                  }`}
+                                >
+                                  #{sel}
+                                  {hitsSet.has(sel) ? ' ✓' : ''}
+                                </span>
+                              ))}
+                              <span className="text-[10px] text-slate-400">
+                                ({hitsSet.size}/{item.selections?.length ?? 3} aciertos)
+                              </span>
+                            </div>
+                          )}
+                          <div className="mt-0.5 text-[11px] text-slate-400">
+                            {item.product_name} · {formatDrawTime12h(item.draw_time)} ·{' '}
+                            {item.draw_date}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right font-mono tabular-nums">
+                          <div className="font-semibold text-white">
+                            {formatMoney(item.amount, selectedTicket.currency)}
+                          </div>
+                          {item.prize_amount > 0 && (
+                            <div className="text-[11px] font-bold text-emerald-300">
+                              +{formatMoney(item.prize_amount, selectedTicket.currency)}
+                            </div>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-400">
-                          {item.product_name} · {formatDrawTime12h(item.draw_time)} ·{' '}
-                          {item.draw_date}
-                        </div>
                       </div>
-                      <div className="text-right font-mono tabular-nums">
-                        <div className="font-semibold text-white">
-                          {formatMoney(item.amount, selectedTicket.currency)}
-                        </div>
-                        {item.prize_amount > 0 && (
-                          <div className="text-[11px] font-bold text-emerald-300">
-                            +{formatMoney(item.prize_amount, selectedTicket.currency)}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div className="flex flex-wrap gap-2 pt-2">

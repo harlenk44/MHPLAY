@@ -8,6 +8,9 @@ import type {
   CuposStatusResponse,
   DrawResult,
   EffectivePermissions,
+  GameEvaluationMode,
+  GameNumberFormat,
+  GameTypeDefinition,
   HierarchyNode,
   LotteryProduct,
   MaestraSalesReportResponse,
@@ -48,7 +51,9 @@ async function rpc<T>(fnName: string, params?: Record<string, unknown>): Promise
       msg.includes('Could not find the function') ||
       msg.includes('Could not find the table')
     ) {
-      const hint = fnName.includes('corporate')
+      const hint = fnName.includes('game_type')
+        ? 'Falta ejecutar el script SQL 013_mhplay_tripletas_dynamic_products.sql en el SQL Editor de tu proyecto Supabase.'
+        : fnName.includes('corporate')
         ? 'Falta ejecutar el script SQL 010_mhplay_corporate_config_bulk.sql en el SQL Editor de tu proyecto Supabase.'
         : 'Falta ejecutar el script SQL 001_mhplay_schema.sql en el SQL Editor de tu proyecto Supabase.';
       throw new SchemaNotMigratedError(hint);
@@ -103,6 +108,10 @@ export const api = {
     password: string;
     commission_pct: number;
     max_bet_limit: number;
+    comision_animalitos?: number;
+    cupo_animalitos?: number;
+    comision_triples?: number;
+    cupo_triples?: number;
     razon_social?: string | null;
     rif?: string | null;
     direccion_fiscal?: string | null;
@@ -116,6 +125,10 @@ export const api = {
       p_password: payload.password,
       p_commission_pct: payload.commission_pct,
       p_max_bet_limit: payload.max_bet_limit,
+      p_comision_animalitos: payload.comision_animalitos ?? payload.commission_pct,
+      p_cupo_animalitos: payload.cupo_animalitos ?? payload.max_bet_limit,
+      p_comision_triples: payload.comision_triples ?? payload.commission_pct,
+      p_cupo_triples: payload.cupo_triples ?? payload.max_bet_limit,
       p_razon_social: payload.razon_social ?? null,
       p_rif: payload.rif ?? null,
       p_direccion_fiscal: payload.direccion_fiscal ?? null,
@@ -128,6 +141,10 @@ export const api = {
       name: string;
       commission_pct: number;
       max_bet_limit: number;
+      comision_animalitos: number;
+      cupo_animalitos: number;
+      comision_triples: number;
+      cupo_triples: number;
       active: boolean;
       password: string;
       razon_social: string | null;
@@ -141,12 +158,51 @@ export const api = {
       p_name: payload.name ?? null,
       p_commission_pct: payload.commission_pct ?? null,
       p_max_bet_limit: payload.max_bet_limit ?? null,
+      p_comision_animalitos: payload.comision_animalitos ?? null,
+      p_cupo_animalitos: payload.cupo_animalitos ?? null,
+      p_comision_triples: payload.comision_triples ?? null,
+      p_cupo_triples: payload.cupo_triples ?? null,
       p_active: payload.active ?? null,
       p_password: payload.password ?? null,
       p_razon_social: payload.razon_social === undefined ? null : payload.razon_social,
       p_rif: payload.rif === undefined ? null : payload.rif,
       p_direccion_fiscal: payload.direccion_fiscal === undefined ? null : payload.direccion_fiscal,
       p_telefono_contacto: payload.telefono_contacto === undefined ? null : payload.telefono_contacto,
+    }),
+
+  getGameTypes: () => rpc<{game_types: GameTypeDefinition[]}>('mhplay_get_game_types'),
+
+  upsertGameType: (payload: {
+    id?: number | null;
+    code: string;
+    name: string;
+    description?: string;
+    selecciones_por_jugada: number;
+    orden_importa: boolean;
+    permite_repetidos: boolean;
+    formato_numero: GameNumberFormat;
+    conjunto_elementos: string;
+    modo_evaluacion: GameEvaluationMode;
+    multiplicador_defecto: number;
+    comision_base_pct: number;
+    cupo_base_max: number;
+    activo?: boolean;
+  }) =>
+    rpc<{game_type: GameTypeDefinition}>('mhplay_upsert_game_type', {
+      p_id: payload.id ?? null,
+      p_code: payload.code,
+      p_name: payload.name,
+      p_description: payload.description ?? '',
+      p_selecciones_por_jugada: payload.selecciones_por_jugada,
+      p_orden_importa: payload.orden_importa,
+      p_permite_repetidos: payload.permite_repetidos,
+      p_formato_numero: payload.formato_numero,
+      p_conjunto_elementos: payload.conjunto_elementos,
+      p_modo_evaluacion: payload.modo_evaluacion,
+      p_multiplicador_defecto: payload.multiplicador_defecto,
+      p_comision_base_pct: payload.comision_base_pct,
+      p_cupo_base_max: payload.cupo_base_max,
+      p_activo: payload.activo ?? true,
     }),
 
   getProducts: () => rpc<{products: LotteryProduct[]}>('mhplay_get_products'),
@@ -162,6 +218,11 @@ export const api = {
     min_bet: number;
     max_bet: number;
     currency: string;
+    tipo_juego_id?: number | null;
+    selecciones_por_jugada?: number | null;
+    comision_base_pct?: number | null;
+    cupo_base_max?: number | null;
+    producto_referencia_id?: number | null;
   }) =>
     rpc<{product: LotteryProduct}>('mhplay_create_product', {
       p_name: payload.name,
@@ -174,6 +235,11 @@ export const api = {
       p_min_bet: payload.min_bet,
       p_max_bet: payload.max_bet,
       p_currency: payload.currency,
+      p_tipo_juego_id: payload.tipo_juego_id ?? null,
+      p_selecciones_por_jugada: payload.selecciones_por_jugada ?? null,
+      p_comision_base_pct: payload.comision_base_pct ?? null,
+      p_cupo_base_max: payload.cupo_base_max ?? null,
+      p_producto_referencia_id: payload.producto_referencia_id ?? null,
     }),
 
   updateProduct: (
@@ -186,6 +252,11 @@ export const api = {
       max_bet: number;
       currency: string;
       draw_times: string[];
+      tipo_juego_id: number | null;
+      selecciones_por_jugada: number | null;
+      comision_base_pct: number | null;
+      cupo_base_max: number | null;
+      producto_referencia_id: number | null;
     }>
   ) =>
     rpc<{product: LotteryProduct}>('mhplay_update_product', {
@@ -197,6 +268,16 @@ export const api = {
       p_max_bet: payload.max_bet ?? null,
       p_currency: payload.currency ?? null,
       p_draw_times: payload.draw_times ?? null,
+      p_tipo_juego_id: payload.tipo_juego_id ?? null,
+      p_selecciones_por_jugada: payload.selecciones_por_jugada ?? null,
+      p_comision_base_pct: payload.comision_base_pct ?? null,
+      p_cupo_base_max: payload.cupo_base_max ?? null,
+      p_producto_referencia_id:
+        payload.producto_referencia_id === undefined
+          ? null
+          : payload.producto_referencia_id === null
+          ? 0
+          : payload.producto_referencia_id,
     }),
 
   getTopes: () => rpc<{topes: TopeJugada[]}>('mhplay_get_topes'),
@@ -287,6 +368,7 @@ export const api = {
       draw_date: string;
       draw_time: string;
       animal_number: string;
+      selections?: string[];
       amount: number;
     }[];
   }) =>
@@ -317,6 +399,7 @@ export const api = {
       draw_date: string;
       draw_time: string;
       animal_number: string;
+      selections?: string[];
       amount: number;
     }[];
   }) =>
@@ -524,6 +607,10 @@ export const api = {
     credit_limit: number;
     currency: string;
     active: boolean;
+    comision_animalitos?: number;
+    cupo_animalitos?: number;
+    comision_triples?: number;
+    cupo_triples?: number;
     razon_social?: string | null;
     rif?: string | null;
     direccion_fiscal?: string | null;
@@ -537,6 +624,10 @@ export const api = {
       p_credit_limit: payload.credit_limit,
       p_currency: payload.currency,
       p_active: payload.active,
+      p_comision_animalitos: payload.comision_animalitos ?? 18,
+      p_cupo_animalitos: payload.cupo_animalitos ?? 500000,
+      p_comision_triples: payload.comision_triples ?? 18,
+      p_cupo_triples: payload.cupo_triples ?? 500000,
       p_razon_social: payload.razon_social ?? null,
       p_rif: payload.rif ?? null,
       p_direccion_fiscal: payload.direccion_fiscal ?? null,
@@ -551,6 +642,10 @@ export const api = {
       currency?: string;
       active?: boolean;
       password?: string;
+      comision_animalitos?: number;
+      cupo_animalitos?: number;
+      comision_triples?: number;
+      cupo_triples?: number;
       razon_social?: string | null;
       rif?: string | null;
       direccion_fiscal?: string | null;
@@ -564,6 +659,10 @@ export const api = {
       p_currency: payload.currency ?? null,
       p_active: payload.active ?? null,
       p_password: payload.password ?? null,
+      p_comision_animalitos: payload.comision_animalitos ?? null,
+      p_cupo_animalitos: payload.cupo_animalitos ?? null,
+      p_comision_triples: payload.comision_triples ?? null,
+      p_cupo_triples: payload.cupo_triples ?? null,
       p_razon_social: payload.razon_social === undefined ? null : payload.razon_social,
       p_rif: payload.rif === undefined ? null : payload.rif,
       p_direccion_fiscal: payload.direccion_fiscal === undefined ? null : payload.direccion_fiscal,
