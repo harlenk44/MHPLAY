@@ -11,6 +11,7 @@ import {
   Store,
   Ticket as TicketIcon,
   TrendingUp,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -22,20 +23,18 @@ import {
   type PrinterSettings,
   type Ticket,
 } from '../shared/animalitos';
-import {HierarchyPanel} from './HierarchyPanel';
+import {HierarchyPanel, type HierarchyLevelFilter} from './HierarchyPanel';
 import {PremiacionPanel} from './PremiacionPanel';
 import {ProductsPanel} from './ProductsPanel';
-import {TaquillaPOS} from './TaquillaPOS';
 import {
   TicketsAndReportsPanel,
   type ReportCategorySection,
 } from './TicketsAndReportsPanel';
 
-type BancaView = 'jerarquia' | 'taquilla' | 'premiacion' | 'productos' | 'reportes';
+type BancaView = 'jerarquia' | 'premiacion' | 'productos' | 'reportes';
 
 const BANCA_VIEW_TITLES: Record<BancaView, string> = {
   jerarquia: 'Red Jerárquica (Bancas · Listeros · Agencias)',
-  taquilla: 'Taquilla POS (Modo Prueba / Venta Directa)',
   premiacion: 'Premiación y Resultados',
   productos: 'Catálogo de Productos',
   reportes: 'Reportes y Tickets',
@@ -48,9 +47,23 @@ const REPORT_SECTION_TITLES: Record<ReportCategorySection, string> = {
   resultados: 'Reporte de Resultados por Sorteo',
 };
 
-const HASH_TO_ROUTE: Record<string, {view: BancaView; section?: ReportCategorySection}> = {
-  '#/jerarquia': {view: 'jerarquia'},
-  '#/taquilla': {view: 'taquilla'},
+const HIERARCHY_LEVEL_TITLES: Record<HierarchyLevelFilter, string> = {
+  ALL: 'Red Jerárquica (Toda la Red)',
+  SUPERBANCA: 'Red Jerárquica · Superbanca',
+  BANCA: 'Red Jerárquica · Bancas',
+  LISTERO: 'Red Jerárquica · Listeros',
+  AGENCIA: 'Red Jerárquica · Agencias / Taquillas',
+};
+
+const HASH_TO_ROUTE: Record<
+  string,
+  {view: BancaView; section?: ReportCategorySection; levelFilter?: HierarchyLevelFilter}
+> = {
+  '#/jerarquia': {view: 'jerarquia', levelFilter: 'ALL'},
+  '#/jerarquia/superbanca': {view: 'jerarquia', levelFilter: 'SUPERBANCA'},
+  '#/jerarquia/banca': {view: 'jerarquia', levelFilter: 'BANCA'},
+  '#/jerarquia/listero': {view: 'jerarquia', levelFilter: 'LISTERO'},
+  '#/jerarquia/agencia': {view: 'jerarquia', levelFilter: 'AGENCIA'},
   '#/premiacion': {view: 'premiacion'},
   '#/productos': {view: 'productos'},
   '#/reportes': {view: 'reportes', section: 'ventas_general'},
@@ -60,7 +73,25 @@ const HASH_TO_ROUTE: Record<string, {view: BancaView; section?: ReportCategorySe
   '#/reportes/resultados': {view: 'reportes', section: 'resultados'},
 };
 
-const ROUTE_TO_HASH = (view: BancaView, section: ReportCategorySection): string => {
+const ROUTE_TO_HASH = (
+  view: BancaView,
+  section: ReportCategorySection,
+  levelFilter: HierarchyLevelFilter = 'ALL'
+): string => {
+  if (view === 'jerarquia') {
+    switch (levelFilter) {
+      case 'SUPERBANCA':
+        return '#/jerarquia/superbanca';
+      case 'BANCA':
+        return '#/jerarquia/banca';
+      case 'LISTERO':
+        return '#/jerarquia/listero';
+      case 'AGENCIA':
+        return '#/jerarquia/agencia';
+      default:
+        return '#/jerarquia';
+    }
+  }
   if (view !== 'reportes') return `#/${view}`;
   switch (section) {
     case 'ventas_productos':
@@ -101,6 +132,12 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
 }) => {
   const initialRoute = HASH_TO_ROUTE[window.location.hash];
   const [activeView, setActiveView] = useState<BancaView>(initialRoute?.view ?? 'jerarquia');
+  const [activeLevelFilter, setActiveLevelFilter] = useState<HierarchyLevelFilter>(
+    initialRoute?.levelFilter ?? 'ALL'
+  );
+  const [hierarchyMenuOpen, setHierarchyMenuOpen] = useState<boolean>(
+    (initialRoute?.view ?? 'jerarquia') === 'jerarquia'
+  );
   const [reportSection, setReportSection] = useState<ReportCategorySection>(
     initialRoute?.section ?? 'ventas_general'
   );
@@ -110,20 +147,29 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const navigateToView = useCallback(
-    (view: BancaView, section?: ReportCategorySection) => {
+    (
+      view: BancaView,
+      section?: ReportCategorySection,
+      levelFilter?: HierarchyLevelFilter
+    ) => {
       const nextSection = section ?? reportSection;
+      const nextLevel = levelFilter ?? activeLevelFilter;
       setActiveView(view);
+      if (view === 'jerarquia') {
+        setActiveLevelFilter(nextLevel);
+        setHierarchyMenuOpen(true);
+      }
       if (view === 'reportes') {
         setReportSection(nextSection);
         setReportsMenuOpen(true);
       }
-      const nextHash = ROUTE_TO_HASH(view, nextSection);
+      const nextHash = ROUTE_TO_HASH(view, nextSection, nextLevel);
       if (window.location.hash !== nextHash) {
         window.location.hash = nextHash;
       }
       setMobileNavOpen(false);
     },
-    [reportSection]
+    [reportSection, activeLevelFilter]
   );
 
   useEffect(() => {
@@ -131,6 +177,10 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
       const parsed = HASH_TO_ROUTE[window.location.hash];
       if (!parsed) return;
       setActiveView(parsed.view);
+      if (parsed.view === 'jerarquia') {
+        setActiveLevelFilter(parsed.levelFilter ?? 'ALL');
+        setHierarchyMenuOpen(true);
+      }
       if (parsed.view === 'reportes' && parsed.section) {
         setReportSection(parsed.section);
         setReportsMenuOpen(true);
@@ -141,23 +191,11 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
   }, []);
 
   const topNavItems: {
-    id: Exclude<BancaView, 'reportes'>;
+    id: Exclude<BancaView, 'jerarquia' | 'reportes'>;
     label: string;
     icon: React.ReactNode;
     visible: boolean;
   }[] = [
-    {
-      id: 'jerarquia',
-      label: 'Red Jerárquica',
-      icon: <Network className="h-4 w-4 shrink-0" />,
-      visible: permissions.mod_jerarquia,
-    },
-    {
-      id: 'taquilla',
-      label: 'Taquilla POS',
-      icon: <Store className="h-4 w-4 shrink-0" />,
-      visible: true,
-    },
     {
       id: 'premiacion',
       label: 'Premiación',
@@ -175,23 +213,55 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
   ];
 
   const visibleTopItems = topNavItems.filter((item) => item.visible);
-  const hasAnyVisibleModule = visibleTopItems.length > 0 || permissions.mod_reportes;
+  const hasAnyVisibleModule =
+    permissions.mod_jerarquia || visibleTopItems.length > 0 || permissions.mod_reportes;
 
   useEffect(() => {
+    if (activeView === 'jerarquia') {
+      if (!permissions.mod_jerarquia) {
+        if (visibleTopItems.length > 0) {
+          navigateToView(visibleTopItems[0].id);
+        } else if (permissions.mod_reportes) {
+          navigateToView('reportes', 'ventas_general');
+        }
+      }
+      return;
+    }
     if (activeView === 'reportes') {
-      if (!permissions.mod_reportes && visibleTopItems.length > 0) {
-        navigateToView(visibleTopItems[0].id);
+      if (!permissions.mod_reportes) {
+        if (permissions.mod_jerarquia) {
+          navigateToView('jerarquia', undefined, activeLevelFilter);
+        } else if (visibleTopItems.length > 0) {
+          navigateToView(visibleTopItems[0].id);
+        }
       }
       return;
     }
     if (!visibleTopItems.some((item) => item.id === activeView)) {
-      if (visibleTopItems.length > 0) {
+      if (permissions.mod_jerarquia) {
+        navigateToView('jerarquia', undefined, activeLevelFilter);
+      } else if (visibleTopItems.length > 0) {
         navigateToView(visibleTopItems[0].id);
       } else if (permissions.mod_reportes) {
         navigateToView('reportes', 'ventas_general');
       }
     }
-  }, [visibleTopItems, permissions.mod_reportes, activeView, navigateToView]);
+  }, [
+    visibleTopItems,
+    permissions.mod_jerarquia,
+    permissions.mod_reportes,
+    activeView,
+    activeLevelFilter,
+    navigateToView,
+  ]);
+
+  const handleToggleHierarchyGroup = () => {
+    if (activeView !== 'jerarquia') {
+      navigateToView('jerarquia', undefined, activeLevelFilter);
+    } else {
+      setHierarchyMenuOpen((prev) => !prev);
+    }
+  };
 
   const handleToggleReportsGroup = () => {
     if (activeView !== 'reportes') {
@@ -200,6 +270,34 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
       setReportsMenuOpen((prev) => !prev);
     }
   };
+
+  const hierarchySubmenuItems: {
+    id: HierarchyLevelFilter;
+    label: string;
+    count: number;
+  }[] = [
+    {id: 'ALL', label: 'Toda la Red', count: nodes.length},
+    {
+      id: 'SUPERBANCA',
+      label: 'Superbanca',
+      count: nodes.filter((n) => n.role === 'superbanca').length,
+    },
+    {
+      id: 'BANCA',
+      label: 'Bancas',
+      count: nodes.filter((n) => n.role === 'banca').length,
+    },
+    {
+      id: 'LISTERO',
+      label: 'Listeros',
+      count: nodes.filter((n) => n.role === 'listero').length,
+    },
+    {
+      id: 'AGENCIA',
+      label: 'Agencias / Taquillas',
+      count: nodes.filter((n) => n.role === 'agencia').length,
+    },
+  ];
 
   const sidebarContent = (
     <div className="flex h-full flex-col border-r border-white/10 bg-[#101821]/90 backdrop-blur-xl text-slate-100">
@@ -222,6 +320,61 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
       </div>
 
       <nav className="flex-1 space-y-1.5 overflow-y-auto p-3">
+        {/* Menú colapsable (Accordion) para Red Jerárquica por nivel */}
+        {permissions.mod_jerarquia && (
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={handleToggleHierarchyGroup}
+              aria-expanded={hierarchyMenuOpen}
+              className={`flex w-full items-center justify-between gap-2 rounded-lg px-3.5 py-2.5 text-left text-sm font-semibold transition-all whitespace-nowrap ${
+                activeView === 'jerarquia'
+                  ? 'btn-emerald text-white border border-emerald-400/30'
+                  : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Network className="h-4 w-4 shrink-0" />
+                <span className="truncate">Red Jerárquica</span>
+              </span>
+              {hierarchyMenuOpen ? (
+                <ChevronDown className="h-4 w-4 shrink-0 opacity-80" />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0 opacity-80" />
+              )}
+            </button>
+
+            {hierarchyMenuOpen && (
+              <div className="ml-4 space-y-0.5 border-l border-white/10 pl-2.5 pt-1 pb-1">
+                {hierarchySubmenuItems.map((sub) => {
+                  const isActiveSub =
+                    activeView === 'jerarquia' && activeLevelFilter === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => navigateToView('jerarquia', undefined, sub.id)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors whitespace-nowrap ${
+                        isActiveSub
+                          ? 'bg-emerald-500/15 font-semibold text-emerald-300'
+                          : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Users className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                        <span className="truncate">{sub.label}</span>
+                      </span>
+                      <span className="font-mono text-[11px] opacity-75 tabular-nums">
+                        {sub.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {visibleTopItems.map((item) => {
           const active = activeView === item.id;
           return (
@@ -355,7 +508,11 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
   );
 
   const headerTitle =
-    activeView === 'reportes' ? REPORT_SECTION_TITLES[reportSection] : BANCA_VIEW_TITLES[activeView];
+    activeView === 'reportes'
+      ? REPORT_SECTION_TITLES[reportSection]
+      : activeView === 'jerarquia'
+      ? HIERARCHY_LEVEL_TITLES[activeLevelFilter]
+      : BANCA_VIEW_TITLES[activeView];
 
   return (
     <div className="flex min-h-screen text-slate-100">
@@ -430,20 +587,9 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
                   products={products}
                   currentUser={currentUser}
                   permissions={permissions}
+                  activeLevelFilter={activeLevelFilter}
+                  onLevelFilterChange={(lvl) => navigateToView('jerarquia', undefined, lvl)}
                   onRefresh={onRefreshWorkspace}
-                />
-              )}
-
-              {activeView === 'taquilla' && (
-                <TaquillaPOS
-                  currentUser={currentUser}
-                  permissions={permissions}
-                  nodes={nodes}
-                  products={products}
-                  printerSettings={printerSettings}
-                  onPrintTicket={onPrintTicket}
-                  onTicketSold={onBumpRefresh}
-                  onOpenResultsTab={() => navigateToView('premiacion')}
                 />
               )}
 
