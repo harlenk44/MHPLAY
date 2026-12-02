@@ -11,6 +11,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   ShieldAlert,
   Trash2,
   Unlock,
@@ -1084,6 +1085,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
 
   const [tableBancaId, setTableBancaId] = useState<string>('all');
   const [tableListeroId, setTableListeroId] = useState<string>('all');
+  const [tableSearch, setTableSearch] = useState<string>('');
 
   const belongsToNode = (nodeId: number, parentRootId: number): boolean => {
     if (nodeId === parentRootId) return true;
@@ -1127,6 +1129,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
   const filteredNodes = useMemo(() => {
     const expectedRole =
       activeLevelFilter === 'ALL' ? null : LEVEL_FILTER_TO_ROLE[activeLevelFilter];
+    const query = tableSearch.trim().toLowerCase();
     return nodes.filter((n) => {
       if (expectedRole && n.role !== expectedRole) return false;
       if (activeLevelFilter !== 'SUPERBANCA' && tableBancaId !== 'all') {
@@ -1139,9 +1142,26 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
       ) {
         if (!belongsToNode(n.id, Number(tableListeroId))) return false;
       }
+      if (query) {
+        const haystack = [n.name, n.code, n.username, n.razon_social ?? '']
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(query)) return false;
+      }
       return true;
     });
-  }, [nodes, activeLevelFilter, tableBancaId, tableListeroId]);
+  }, [nodes, activeLevelFilter, tableBancaId, tableListeroId, tableSearch]);
+
+  const searchPlaceholder =
+    activeLevelFilter === 'SUPERBANCA'
+      ? 'Buscar superbanca por nombre, código o usuario...'
+      : activeLevelFilter === 'BANCA'
+      ? 'Buscar banca por nombre, código o usuario...'
+      : activeLevelFilter === 'LISTERO'
+      ? 'Buscar listero por nombre, código o usuario...'
+      : activeLevelFilter === 'AGENCIA'
+      ? 'Buscar agencia por nombre, código o usuario...'
+      : 'Buscar por nombre, código o usuario...';
 
   const summaryCards = [
     {
@@ -1293,6 +1313,28 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 </option>
               ))}
             </select>
+
+            <div className="relative min-w-[230px] flex-1 sm:w-64 sm:flex-none">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={tableSearch}
+                onChange={(e) => setTableSearch(e.target.value)}
+                placeholder={searchPlaceholder}
+                aria-label={searchPlaceholder}
+                className="w-full rounded-lg border border-white/15 bg-[#0b131b] py-1.5 pr-7 pl-8 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+              />
+              {tableSearch && (
+                <button
+                  type="button"
+                  onClick={() => setTableSearch('')}
+                  aria-label="Limpiar búsqueda"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1335,7 +1377,9 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
               <tr>
                 <td colSpan={10} className="px-4 py-10 text-center text-sm text-slate-400">
                   <Users className="mx-auto mb-2 h-6 w-6 text-slate-500" />
-                  No hay cuentas en este nivel todavía.
+                  {tableSearch.trim()
+                    ? `No se encontraron coincidencias para "${tableSearch.trim()}" en este nivel.`
+                    : 'No hay cuentas en este nivel todavía.'}
                 </td>
               </tr>
             ) : (
