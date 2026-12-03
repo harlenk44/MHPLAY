@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Download, Monitor, Printer, Smartphone, WifiOff, X} from 'lucide-react';
+import {Download, ExternalLink, Monitor, Printer, Smartphone, WifiOff, X} from 'lucide-react';
 import {downloadDesktopLauncher, useOnlineStatus, usePWAInstall} from '../lib/pwa';
 
 export const OfflineIndicator: React.FC = () => {
@@ -102,8 +102,69 @@ interface InstallTaquillaModalProps {
 export const InstallTaquillaModal: React.FC<InstallTaquillaModalProps> = ({open, onClose}) => {
   const {isInstallable, isInstalled, install} = usePWAInstall();
   const [downloadedOs, setDownloadedOs] = useState<string | null>(null);
+  const [downloadingWinZip, setDownloadingWinZip] = useState(false);
+  const [winZipError, setWinZipError] = useState<string | null>(null);
 
   if (!open) return null;
+
+  const handleDownloadWinPackage = async () => {
+    setWinZipError(null);
+    setDownloadingWinZip(true);
+    try {
+      const candidates = [
+        '/downloads/MHplay-Taquilla-Win7-11.zip',
+        '/api/downloads/taquilla-win7.zip',
+      ];
+      let validBuffer: ArrayBuffer | null = null;
+
+      for (const url of candidates) {
+        try {
+          const res = await fetch(url, {
+            method: 'GET',
+            cache: 'no-store',
+            credentials: 'same-origin',
+          });
+          if (!res.ok) continue;
+          const buf = await res.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          if (
+            bytes.length > 1024 &&
+            bytes[0] === 0x50 &&
+            bytes[1] === 0x4b &&
+            bytes[2] === 0x03 &&
+            bytes[3] === 0x04
+          ) {
+            validBuffer = buf;
+            break;
+          }
+        } catch {
+          // Try next endpoint
+        }
+      }
+
+      if (!validBuffer) {
+        throw new Error(
+          'No se pudo obtener un archivo .zip válido desde este servidor. Intenta descargarlo desde tu enlace público *.pages.dev.'
+        );
+      }
+
+      const blob = new Blob([validBuffer], {type: 'application/zip'});
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = 'MHplay-Taquilla-Win7-11.zip';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+    } catch (err) {
+      setWinZipError(
+        err instanceof Error ? err.message : 'Error descargando el paquete .zip.'
+      );
+    } finally {
+      setDownloadingWinZip(false);
+    }
+  };
 
   const handleDownload = (os: 'windows' | 'macos' | 'linux') => {
     downloadDesktopLauncher(os);
@@ -144,19 +205,42 @@ export const InstallTaquillaModal: React.FC<InstallTaquillaModalProps> = ({open,
                 </div>
                 <p className="text-xs leading-relaxed text-slate-200">
                   Ideal para PCs viejas de pocos recursos (25–45 MB RAM, sin navegador, impresión
-                  térmica silenciosa ESC/POS). Incluye la URL de tu servidor MHplay ya configurada y
-                  el compilador de 1 clic <code className="font-mono text-emerald-300">COMPILAR-EXE-WINDOWS.bat</code>.
+                  térmica silenciosa ESC/POS). Compatible con tu dominio{' '}
+                  <code className="font-mono text-emerald-300">*.pages.dev</code> y conexión directa a
+                  Supabase. Incluye <code className="font-mono text-emerald-300">COMPILAR-EXE-WINDOWS.bat</code>.
                 </p>
               </div>
-              <a
-                href="/downloads/MHplay-Taquilla-Win7-11.zip"
-                download="MHplay-Taquilla-Win7-11.zip"
-                className="btn-emerald inline-flex items-center gap-2 rounded-lg border border-emerald-400/30 px-4 py-2.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+              <button
+                type="button"
+                onClick={handleDownloadWinPackage}
+                disabled={downloadingWinZip}
+                className="btn-emerald inline-flex items-center gap-2 rounded-lg border border-emerald-400/30 px-4 py-2.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 disabled:opacity-60"
               >
                 <Download className="h-4 w-4" />
-                Descargar Paquete .NET (.zip)
-              </a>
+                {downloadingWinZip ? 'Descargando .zip...' : 'Descargar Paquete .NET (.zip)'}
+              </button>
             </div>
+            {winZipError && (
+              <p className="mt-3 rounded-lg border border-red-400/30 bg-red-500/15 px-3 py-2 text-xs text-red-200">
+                {winZipError}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-white">Taquilla Web Directa</div>
+              <div className="truncate font-mono text-[11px] text-emerald-300">
+                {typeof window !== 'undefined' ? `${window.location.origin}/taquilla` : '/taquilla'}
+              </div>
+            </div>
+            <a
+              href="/taquilla"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-emerald-400" />
+              Abrir /taquilla
+            </a>
           </div>
 
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">

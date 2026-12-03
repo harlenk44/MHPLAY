@@ -82,7 +82,7 @@ namespace MHplayTaquilla
             // Server URL
             Label lblServer = new Label
             {
-                Text = "Servidor MHplay (URL)",
+                Text = "Servidor MHplay (Supabase o *.pages.dev)",
                 Location = new Point(22, 82),
                 AutoSize = true,
                 Font = Theme.FontSmall,
@@ -178,7 +178,7 @@ namespace MHplayTaquilla
                 var client = new ApiClient(serverUrl, _config.SupabaseApiKey);
                 HierarchyNode node = await client.LoginAsync(user, pass);
 
-                _config.ServerUrl = client.BaseUrl;
+                _config.ServerUrl = client.ConfiguredBaseUrl;
                 _config.LastUsername = user;
                 _config.Save();
 

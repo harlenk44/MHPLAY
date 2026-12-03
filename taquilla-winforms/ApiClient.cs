@@ -11,6 +11,7 @@ namespace MHplayTaquilla
     public class ApiClient
     {
         private readonly JavaScriptSerializer _json;
+        private string _configuredUrl;
         private string _baseUrl;
         private string _supabaseApiKey;
         private string _authToken;
@@ -28,6 +29,11 @@ namespace MHplayTaquilla
         public string BaseUrl
         {
             get { return _baseUrl; }
+        }
+
+        public string ConfiguredBaseUrl
+        {
+            get { return string.IsNullOrEmpty(_configuredUrl) ? _baseUrl : _configuredUrl; }
         }
 
         private bool IsSupabaseMode
@@ -51,6 +57,21 @@ namespace MHplayTaquilla
             {
                 clean = "https://" + clean;
             }
+
+            try
+            {
+                Uri parsed;
+                if (Uri.TryCreate(clean, UriKind.Absolute, out parsed))
+                {
+                    clean = parsed.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+                }
+            }
+            catch
+            {
+                // Keep sanitized string if Uri parsing fails
+            }
+
+            _configuredUrl = clean;
             _baseUrl = clean;
         }
 
@@ -113,6 +134,65 @@ namespace MHplayTaquilla
         {
             public string role { get; set; }
             public Dictionary<string, bool> permissions { get; set; }
+        }
+
+        private class RemoteRuntimeConfig
+        {
+            public string supabaseUrl { get; set; }
+            public string supabasePublishableKey { get; set; }
+        }
+
+        private Task ResolveSupabaseFromStaticHostAsync()
+        {
+            return Task.Factory.StartNew(delegate
+            {
+                if (IsSupabaseMode)
+                {
+                    return;
+                }
+
+                try
+                {
+                    string configUrl = _baseUrl.TrimEnd('/') + "/mhplay-config.json";
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(configUrl);
+                    req.Method = "GET";
+                    req.Accept = "application/json";
+                    req.Timeout = 8000;
+                    req.ReadWriteTimeout = 8000;
+                    req.UserAgent = "MHplay-Taquilla-WinForms/2.0";
+
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    using (Stream respStream = resp.GetResponseStream())
+                    using (StreamReader reader = new StreamReader(respStream, Encoding.UTF8))
+                    {
+                        string text = (reader.ReadToEnd() ?? "").Trim();
+                        if (text.StartsWith("{", StringComparison.Ordinal))
+                        {
+                            RemoteRuntimeConfig cfg = _json.Deserialize<RemoteRuntimeConfig>(text);
+                            if (cfg != null && !string.IsNullOrWhiteSpace(cfg.supabaseUrl))
+                            {
+                                _baseUrl = cfg.supabaseUrl.Trim().TrimEnd('/');
+                                if (!string.IsNullOrWhiteSpace(cfg.supabasePublishableKey))
+                                {
+                                    _supabaseApiKey = cfg.supabasePublishableKey.Trim();
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fall through to *.pages.dev fallback below
+                }
+
+                if (_baseUrl.IndexOf(".pages.dev", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    _baseUrl.IndexOf(".workers.dev", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    _baseUrl = LocalConfig.DefaultSupabaseUrl;
+                    _supabaseApiKey = LocalConfig.DefaultSupabaseKey;
+                }
+            });
         }
 
         private Task<T> SendAsync<T>(string method, string path, object body)
@@ -276,6 +356,8 @@ namespace MHplayTaquilla
 
         public async Task<HierarchyNode> LoginAsync(string username, string password)
         {
+            await ResolveSupabaseFromStaticHostAsync();
+
             LoginEnvelope res;
             if (IsSupabaseMode)
             {

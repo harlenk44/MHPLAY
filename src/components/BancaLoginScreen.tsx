@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {Building2, Database, Download, Lock, RefreshCw, ShieldCheck, User} from 'lucide-react';
 import {api, setAuthToken} from '../lib/api';
+import {SUPABASE_URL} from '../lib/supabase';
 import type {HierarchyNode} from '../shared/animalitos';
 import {InstallTaquillaModal} from './InstallTaquillaModal';
 
@@ -118,7 +119,11 @@ export const BancaLoginScreen: React.FC<BancaLoginScreenProps> = ({
                     </h2>
                   </div>
                   <p className="text-xs leading-relaxed text-slate-300">
-                    El cliente ya está conectado a <code className="font-mono text-emerald-300">gfyklenmryccqyfgxqxq.supabase.co</code>, pero aún no se ha ejecutado el script SQL de migración en tu proyecto.
+                    El cliente ya está conectado a{' '}
+                    <code className="font-mono text-emerald-300">
+                      {SUPABASE_URL.replace(/^https?:\/\//, '')}
+                    </code>
+                    , pero aún no se ha ejecutado el script SQL de migración en tu proyecto.
                   </p>
                   <div className="rounded-lg border border-white/10 bg-[#0b131b] p-3.5 text-xs leading-relaxed text-slate-200">
                     1. Abre el <strong>SQL Editor</strong> de Supabase.<br />

@@ -12,13 +12,18 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'assets/aistudio/image_ddb9b366.png',
+        ],
         manifest: {
           id: '/taquilla',
           name: 'MHplay Taquilla — Punto de Venta de Animalitos',
           short_name: 'MHplay Taquilla',
           description:
             'Taquilla liviana instalable para venta de loterías de animalitos con impresión térmica 58mm y 80mm.',
+          lang: 'es',
           theme_color: '#091017',
           background_color: '#091017',
           display: 'standalone',
@@ -47,6 +52,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['assets/aistudio/**'],
           navigateFallback: null,
           runtimeCaching: [
             {
@@ -84,6 +90,34 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
+      // Generates dist/mhplay-config.json with the Cloudflare Pages VITE_SUPABASE_* env vars
+      // so the Windows Taquilla (.exe) can connect using either *.pages.dev or Supabase URL.
+      {
+        name: 'emit-mhplay-runtime-config',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const distDir = path.resolve(__dirname, 'dist');
+          if (!fs.existsSync(distDir)) {
+            return;
+          }
+          const configPayload = {
+            supabaseUrl:
+              process.env.VITE_SUPABASE_URL || 'https://gfyklenmryccqyfgxqxq.supabase.co',
+            supabasePublishableKey:
+              process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+              'sb_publishable_rVQ51cVdyeaNUjvikCSutA_R4cv1Nnu',
+            taquillaPath: '/taquilla',
+          };
+          fs.writeFileSync(
+            path.resolve(distDir, 'mhplay-config.json'),
+            JSON.stringify(configPayload, null, 2) + '\n',
+            'utf8'
+          );
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
