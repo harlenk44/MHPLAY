@@ -3,6 +3,7 @@ import type {
   AnimalitoEntry,
   ApiProvider,
   ApiProviderType,
+  BancaProductsResponse,
   ConciliacionEstado,
   CorporateBulkResponse,
   CorporateConfigRowPayload,
@@ -368,6 +369,7 @@ export const api = {
 
   checkTopes: (payload: {
     agency_id?: number;
+    currency?: string;
     items: {
       product_id: number;
       draw_date: string;
@@ -380,6 +382,7 @@ export const api = {
     rpc<{valid: boolean; errors: string[]}>('mhplay_check_topes', {
       p_agency_id: payload.agency_id ?? null,
       p_items: payload.items,
+      ...(payload.currency ? {p_currency: payload.currency} : {}),
     }),
 
   getCuposStatus: (params?: {date?: string; product_id?: number}) =>
@@ -728,6 +731,37 @@ export const api = {
       'mhplay_master_set_superbanca_products_bulk',
       {
         p_superbanca_id: payload.superbanca_id,
+        p_enabled_product_ids: payload.enabled_product_ids,
+      }
+    ),
+
+  getBancaProducts: (bancaId?: number) =>
+    rpc<BancaProductsResponse>('mhplay_get_banca_products', {
+      p_banca_id: bancaId ?? null,
+    }),
+
+  setBancaProduct: (payload: {
+    banca_id: number;
+    producto_id: number;
+    habilitado: boolean;
+  }) =>
+    rpc<{ok: boolean; banca_id: number; producto_id: number; habilitado: boolean}>(
+      'mhplay_set_banca_product',
+      {
+        p_banca_id: payload.banca_id,
+        p_producto_id: payload.producto_id,
+        p_habilitado: payload.habilitado,
+      }
+    ),
+
+  setBancaProductsBulk: (payload: {
+    banca_id: number;
+    enabled_product_ids: number[];
+  }) =>
+    rpc<{ok: boolean; banca_id: number; enabled_count: number}>(
+      'mhplay_set_banca_products_bulk',
+      {
+        p_banca_id: payload.banca_id,
         p_enabled_product_ids: payload.enabled_product_ids,
       }
     ),

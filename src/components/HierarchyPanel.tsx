@@ -6,6 +6,7 @@ import {
   KeyRound,
   Lock,
   Network,
+  PackageCheck,
   Plus,
   Power,
   RefreshCw,
@@ -47,6 +48,7 @@ import {
   validateGameTypeConfig,
   type GameTypeConfigValues,
 } from './GameTypeConfigSection';
+import {BancaProductosModule} from './BancaProductosModule';
 
 export type HierarchyLevelFilter = 'ALL' | 'SUPERBANCA' | 'BANCA' | 'LISTERO' | 'AGENCIA';
 
@@ -113,6 +115,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
 
   const [resetNode, setResetNode] = useState<HierarchyNode | null>(null);
   const [resetPasswordVal, setResetPasswordVal] = useState('');
+  const [bancaProductosModalId, setBancaProductosModalId] = useState<number | null | undefined>(undefined);
 
   const [topes, setTopes] = useState<TopeJugada[]>([]);
   const [topeNodeId, setTopeNodeId] = useState<string>(
@@ -1211,9 +1214,10 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
           </p>
         </div>
 
-        {allowedChildRoles.length > 0 && permissions.act_crear_nodos && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            {allowedChildRoles.map((r) => (
+        <div className="flex flex-wrap items-center gap-2.5">
+          {allowedChildRoles.length > 0 &&
+            permissions.act_crear_nodos &&
+            allowedChildRoles.map((r) => (
               <button
                 key={r}
                 type="button"
@@ -1224,8 +1228,25 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                 Nueva {r === 'listero' ? 'Cuenta Listero' : ROLE_LABELS[r].split(' ')[0]}
               </button>
             ))}
-          </div>
-        )}
+          {(currentUser.role === 'ROLE_MASTER_ADMIN' ||
+            currentUser.role === 'superbanca' ||
+            currentUser.role === 'banca') && (
+            <button
+              type="button"
+              onClick={() =>
+                setBancaProductosModalId(
+                  currentUser.role === 'banca'
+                    ? currentUser.id
+                    : bancasOptions[0]?.id ?? null
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/25 whitespace-nowrap shrink-0"
+            >
+              <PackageCheck className="h-3.5 w-3.5" />
+              Productos por Banca
+            </button>
+          )}
+        </div>
       </div>
 
       {/* 4-column summary strip */}
@@ -1471,6 +1492,18 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                   <td className="px-4 py-3.5 text-right">
                     {node.id !== currentUser.id && node.role !== 'superbanca' ? (
                       <div className="inline-flex items-center gap-2">
+                        {node.role === 'banca' &&
+                          (currentUser.role === 'ROLE_MASTER_ADMIN' ||
+                            currentUser.role === 'superbanca') && (
+                            <button
+                              type="button"
+                              onClick={() => setBancaProductosModalId(node.id)}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1 text-xs font-medium text-cyan-200 transition-colors hover:bg-cyan-500/25 whitespace-nowrap"
+                            >
+                              <PackageCheck className="h-3.5 w-3.5" />
+                              Productos
+                            </button>
+                          )}
                         {permissions.act_liberar_estacion && canReleaseStation(node) && node.device_id && (
                           <button
                             type="button"
@@ -1516,6 +1549,15 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
                           </button>
                         )}
                       </div>
+                    ) : node.id === currentUser.id && currentUser.role === 'banca' ? (
+                      <button
+                        type="button"
+                        onClick={() => setBancaProductosModalId(node.id)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1 text-xs font-medium text-cyan-200 transition-colors hover:bg-cyan-500/25 whitespace-nowrap"
+                      >
+                        <PackageCheck className="h-3.5 w-3.5" />
+                        Mis Productos
+                      </button>
                     ) : (
                       <span className="text-xs text-slate-400">Sesión actual</span>
                     )}
@@ -2514,6 +2556,15 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {bancaProductosModalId !== undefined && (
+        <BancaProductosModule
+          initialBancaId={bancaProductosModalId}
+          hideBancaSelector={currentUser.role === 'banca'}
+          onClose={() => setBancaProductosModalId(undefined)}
+          onSaved={onRefresh}
+        />
       )}
     </div>
   );

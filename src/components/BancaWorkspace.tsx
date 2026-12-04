@@ -598,6 +598,7 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
                 <ProductsPanel
                   products={products}
                   userRole={currentUser.role}
+                  currentUserId={currentUser.id}
                   canManageOverride={permissions.act_gestionar_productos}
                   onRefresh={onRefreshWorkspace}
                 />

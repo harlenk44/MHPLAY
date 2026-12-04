@@ -601,6 +601,37 @@ export interface MasterSuperbancaProductsResponse {
   products: MasterSuperbancaProductItem[];
 }
 
+export interface BancaProductSummary {
+  banca_id: number;
+  superbanca_id: number | null;
+  superbanca_name: string | null;
+  code: string;
+  name: string;
+  active: boolean;
+  total_products: number;
+  enabled_products: number;
+}
+
+export interface BancaProductItem {
+  product_id: number;
+  code: string;
+  name: string;
+  payout_multiplier: number;
+  global_active: boolean;
+  superbanca_enabled: boolean;
+  game_type_code: string;
+  game_type_name: string;
+  draw_times_count: number;
+  enabled: boolean;
+  updated_at: string | null;
+}
+
+export interface BancaProductsResponse {
+  banca_id: number | null;
+  summaries: BancaProductSummary[];
+  products: BancaProductItem[];
+}
+
 export interface MasterMaestraAccount {
   usuario_id: number;
   code: string;

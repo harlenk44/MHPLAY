@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Download, Layers, Pencil, Plus, Power, Settings2, X} from 'lucide-react';
+import {Download, Layers, PackageCheck, Pencil, Plus, Power, Settings2, X} from 'lucide-react';
 import {api, SchemaNotMigratedError} from '../lib/api';
 import {
   DEFAULT_DRAW_HOURS_ON_HOUR,
@@ -19,10 +19,12 @@ import {
   type LotteryProduct,
   type Role,
 } from '../shared/animalitos';
+import {BancaProductosModule} from './BancaProductosModule';
 
 interface ProductsPanelProps {
   products: LotteryProduct[];
   userRole: Role;
+  currentUserId?: number;
   canManageOverride?: boolean;
   onRefresh: () => Promise<void>;
 }
@@ -47,16 +49,18 @@ const FORMAT_LABELS: Record<GameNumberFormat, string> = {
 export const ProductsPanel: React.FC<ProductsPanelProps> = ({
   products,
   userRole,
+  currentUserId,
   canManageOverride = true,
   onRefresh,
 }) => {
   const canManage =
-    (userRole === 'ROLE_MASTER_ADMIN' || userRole === 'superbanca' || userRole === 'banca') &&
+    (userRole === 'ROLE_MASTER_ADMIN' || userRole === 'superbanca') &&
     canManageOverride;
 
   const [gameTypes, setGameTypes] = useState<GameTypeDefinition[]>(DEFAULT_SYSTEM_GAME_TYPES);
   const [migrationNeeded, setMigrationNeeded] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [showBancaProductsModal, setShowBancaProductsModal] = useState(false);
 
   // Create Product Modal
   const [showModal, setShowModal] = useState(false);
@@ -422,6 +426,18 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
     }
   };
 
+  if (userRole === 'banca') {
+    return (
+      <div className="space-y-4">
+        <BancaProductosModule
+          initialBancaId={currentUserId ?? null}
+          hideBancaSelector={true}
+          onSaved={onRefresh}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -437,6 +453,14 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
 
         {canManage && (
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowBancaProductsModal(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/25 whitespace-nowrap shrink-0"
+            >
+              <PackageCheck className="h-4 w-4" />
+              Productos por Banca
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1332,6 +1356,13 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {showBancaProductsModal && (
+        <BancaProductosModule
+          onClose={() => setShowBancaProductsModal(false)}
+          onSaved={onRefresh}
+        />
       )}
     </div>
   );

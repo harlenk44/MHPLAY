@@ -7,6 +7,7 @@ import {
   CopyPlus,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
@@ -127,6 +128,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const [plays, setPlays] = useState<DraftPlay[]>([]);
   const [todayDraws, setTodayDraws] = useState<DrawResult[]>([]);
   const [topes, setTopes] = useState<TopeJugada[]>([]);
+  const [syncingPos, setSyncingPos] = useState(false);
   const [selling, setSelling] = useState(false);
   const [feedback, setFeedback] = useState<{type: 'error' | 'success'; text: string} | null>(null);
   const [lastSoldTicket, setLastSoldTicket] = useState<Ticket | null>(null);
@@ -430,6 +432,8 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const getEffectiveMaxBet = useCallback(
     (product: LotteryProduct, animalNumber: string) => {
       const agencyNode = nodes.find((n) => n.id === selectedAgencyId) ?? currentUser;
+      const activeCurrency = canSellDollars ? currencyOverride : 'Bs.';
+      const targetMoneda = activeCurrency === '$' ? 'DOLARES' : 'BOLIVARES';
       const typeDefaultCap = isTripleProduct(product)
         ? agencyNode.cupo_triples ?? agencyNode.max_bet_limit
         : isTripletaProduct(product)
@@ -439,8 +443,6 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         typeof product.cupo_base_max === 'number' && product.cupo_base_max > 0
           ? Math.min(product.max_bet, product.cupo_base_max)
           : product.max_bet;
-      let maxAllowed =
-        typeDefaultCap > 0 ? Math.min(prodBaseCap, typeDefaultCap) : prodBaseCap;
 
       // Construir cadena válida (agencia seleccionada + sus ancestros visibles + reglas globales/superiores)
       const validNodeIds = new Set<number | null>([null, selectedAgencyId]);
@@ -459,16 +461,16 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         }
       }
 
-      // Para cada nodo aplicable, tomar la regla más específica y luego el mínimo en cascada
-      for (const nodeId of validNodeIds) {
-        const candidates = topes.filter(
-          (t) =>
-            t.activo &&
-            t.nodo_id === nodeId &&
-            (t.producto_id === null || t.producto_id === product.id) &&
-            (!t.numero_animal || t.numero_animal === animalNumber)
-        );
-        if (candidates.length === 0) continue;
+      const pickBestForNode = (nodeId: number | null): TopeJugada | null => {
+        const candidates = topes.filter((t) => {
+          if (!t.activo || t.nodo_id !== nodeId) return false;
+          const tMoneda = (t.moneda || 'BOLIVARES').trim().toUpperCase();
+          if (tMoneda !== targetMoneda) return false;
+          if (t.producto_id !== null && t.producto_id !== product.id) return false;
+          if (t.numero_animal && t.numero_animal !== animalNumber) return false;
+          return true;
+        });
+        if (candidates.length === 0) return null;
         candidates.sort((a, b) => {
           const pa = a.producto_id !== null ? 0 : 1;
           const pb = b.producto_id !== null ? 0 : 1;
@@ -478,17 +480,63 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           if (na !== nb) return na - nb;
           return b.id - a.id;
         });
-        const best = candidates[0];
-        if (nodeId === selectedAgencyId || nodeId === null || best.monto_maximo < maxAllowed) {
-          if (best.monto_maximo < maxAllowed) {
-            maxAllowed = best.monto_maximo;
-          }
+        return candidates[0];
+      };
+
+      const agencyRule = pickBestForNode(selectedAgencyId);
+      let maxAllowed = agencyRule
+        ? agencyRule.monto_maximo
+        : targetMoneda === 'BOLIVARES' && typeDefaultCap > 0
+        ? typeDefaultCap
+        : prodBaseCap;
+
+      // Cascada descendente: las reglas de niveles superiores o globales actúan como candado techo
+      for (const nodeId of validNodeIds) {
+        if (nodeId === selectedAgencyId) continue;
+        const best = pickBestForNode(nodeId);
+        if (best && best.monto_maximo < maxAllowed) {
+          maxAllowed = best.monto_maximo;
         }
       }
       return maxAllowed;
     },
-    [nodes, currentUser, topes, selectedAgencyId]
+    [nodes, currentUser, topes, selectedAgencyId, canSellDollars, currencyOverride]
   );
+
+  const headerEffectiveTope = useMemo(() => {
+    const repProduct =
+      selectedDrawOptions[0]?.product ?? modeProducts[0] ?? activeProducts[0] ?? null;
+    if (repProduct) {
+      return getEffectiveMaxBet(repProduct, '');
+    }
+    const agencyNode = nodes.find((n) => n.id === selectedAgencyId) ?? currentUser;
+    return agencyNode.cupo_animalitos ?? agencyNode.max_bet_limit;
+  }, [selectedDrawOptions, modeProducts, activeProducts, getEffectiveMaxBet, nodes, selectedAgencyId, currentUser]);
+
+  const handleSyncPos = useCallback(async () => {
+    if (syncingPos) return;
+    setSyncingPos(true);
+    try {
+      const [drawsRes, topesRes] = await Promise.all([
+        api.getDraws({date: drawDate}),
+        api.getTopes(),
+        onTicketSold(),
+      ]);
+      setTodayDraws(drawsRes.draws);
+      setTopes(topesRes.topes);
+      setFeedback({
+        type: 'success',
+        text: 'Productos, cupos y horarios sincronizados correctamente.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'No se pudo sincronizar la taquilla.',
+      });
+    } finally {
+      setSyncingPos(false);
+    }
+  }, [syncingPos, drawDate, onTicketSold]);
 
   const resolveTokenLabel = useCallback(
     (prod: LotteryProduct, rawToken: string): {valid: boolean; number: string; name: string; error?: string} => {
@@ -1650,8 +1698,8 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           ===================================================================== */}
       <section className="flex flex-col overflow-hidden rounded-xl border border-white/10 bg-[#181c2c] lg:col-span-4">
         {/* Ticket Header */}
-        <div className="flex items-center justify-between px-3.5 pt-3 pb-2">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pt-3 pb-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-display text-sm font-extrabold tracking-wide text-indigo-400">
               TICKET
             </span>
@@ -1672,9 +1720,25 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                 Bs.
               </span>
             )}
+            <span
+              title="Tope máximo de apuesta vigente para la taquilla en la moneda y modalidad actual"
+              className="rounded border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300 tabular-nums"
+            >
+              Tope: {formatMoney(headerEffectiveTope, canSellDollars ? currencyOverride : 'Bs.')}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={syncingPos}
+              onClick={handleSyncPos}
+              title="Sincronizar productos activos, cupos y horarios"
+              className="inline-flex items-center gap-1 rounded border border-cyan-400/30 bg-cyan-500/10 px-2 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${syncingPos ? 'animate-spin' : ''}`} />
+              {syncingPos ? '...' : 'Sincronizar'}
+            </button>
             {lastSoldTicket && (
               <button
                 type="button"

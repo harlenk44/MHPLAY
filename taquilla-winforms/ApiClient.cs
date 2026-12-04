@@ -136,6 +136,11 @@ namespace MHplayTaquilla
             public Dictionary<string, bool> permissions { get; set; }
         }
 
+        private class HierarchyEnvelope
+        {
+            public List<HierarchyNode> nodes { get; set; }
+        }
+
         private class RemoteRuntimeConfig
         {
             public string supabaseUrl { get; set; }
@@ -407,6 +412,22 @@ namespace MHplayTaquilla
             }
         }
 
+        public async Task<HierarchyNode> RefreshCurrentUserAsync(int userId)
+        {
+            HierarchyEnvelope res = IsSupabaseMode
+                ? await RpcAsync<HierarchyEnvelope>("mhplay_get_hierarchy", null)
+                : await SendAsync<HierarchyEnvelope>("GET", "/api/hierarchy", null);
+            if (res == null || res.nodes == null) return null;
+            foreach (HierarchyNode n in res.nodes)
+            {
+                if (n != null && n.id == userId)
+                {
+                    return n;
+                }
+            }
+            return null;
+        }
+
         public async Task<List<LotteryProduct>> GetProductsAsync()
         {
             ProductsEnvelope res = IsSupabaseMode
@@ -474,6 +495,7 @@ namespace MHplayTaquilla
                 var checkPayload = new Dictionary<string, object>();
                 checkPayload["p_agency_id"] = agencyId;
                 checkPayload["p_items"] = items;
+                checkPayload["p_currency"] = string.Equals(currency, "$", StringComparison.Ordinal) ? "$" : "Bs.";
                 TopesCheckEnvelope check = await RpcAsync<TopesCheckEnvelope>("mhplay_check_topes", checkPayload);
                 if (check != null && !check.valid && check.errors != null && check.errors.Count > 0)
                 {

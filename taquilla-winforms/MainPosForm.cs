@@ -29,6 +29,32 @@ namespace MHplayTaquilla
             }
         }
 
+        private class TimeFilterItem
+        {
+            public string Value { get; set; }
+            public string Label { get; set; }
+            public override string ToString()
+            {
+                return Label ?? "";
+            }
+        }
+
+        private class ResultGroup
+        {
+            public string ProductName { get; set; }
+            public string ProductCode { get; set; }
+            public List<DrawResult> Draws { get; set; }
+        }
+
+        private class DoubleBufferedPanel : Panel
+        {
+            public DoubleBufferedPanel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+        }
+
         private class GroupUiRef
         {
             public int ProductId;
@@ -40,7 +66,7 @@ namespace MHplayTaquilla
         }
 
         private readonly ApiClient _api;
-        private readonly HierarchyNode _user;
+        private HierarchyNode _user;
         private readonly LocalConfig _config;
 
         private List<LotteryProduct> _products = new List<LotteryProduct>();
@@ -57,10 +83,12 @@ namespace MHplayTaquilla
         private bool _canSellDollars = true;
 
         // Top nav
+        private Label _lblAgency;
         private Button _btnTabVender;
         private Button _btnTabTickets;
         private Button _btnTabResultados;
         private Button _btnTabImpresora;
+        private Button _btnSyncPos;
         private Panel _panelContent;
 
         // Views
@@ -123,7 +151,15 @@ namespace MHplayTaquilla
 
         // Results controls
         private DateTimePicker _dtpResDate;
-        private DataGridView _gridResults;
+        private ComboBox _cmbResProduct;
+        private ComboBox _cmbResTime;
+        private TextBox _txtResSearch;
+        private Label _lblResultsHeaderTitle;
+        private Label _lblResultsTotalCount;
+        private Panel _resultsScrollHost;
+        private List<DrawResult> _loadedResults = new List<DrawResult>();
+        private bool _suppressResultsEvents;
+        private bool _resultsLoading;
 
         // Printer controls
         private ComboBox _cmbPrinter;
@@ -136,6 +172,7 @@ namespace MHplayTaquilla
         private CheckBox _chkAutoPrint;
         private CheckBox _chkShowQr;
         private Label _lblPrinterFeedback;
+        private System.Windows.Forms.Timer _posDrawClockTimer;
 
         public bool LoggedOutToLogin { get; private set; }
 
@@ -149,6 +186,19 @@ namespace MHplayTaquilla
             KeyPreview = true;
             KeyDown += OnGlobalKeyDown;
             Load += async delegate { await LoadInitialDataAsync(); };
+
+            _posDrawClockTimer = new System.Windows.Forms.Timer { Interval = 20000 };
+            _posDrawClockTimer.Tick += delegate { RefreshOpenDrawsOnClockTick(); };
+            _posDrawClockTimer.Start();
+            FormClosed += delegate
+            {
+                if (_posDrawClockTimer != null)
+                {
+                    _posDrawClockTimer.Stop();
+                    _posDrawClockTimer.Dispose();
+                    _posDrawClockTimer = null;
+                }
+            };
         }
 
         private void BuildUi()
@@ -193,7 +243,7 @@ namespace MHplayTaquilla
             topBar.Controls.Add(lblBrand);
 
             double displayCupo = _user.cupo_animalitos > 0 ? _user.cupo_animalitos : _user.max_bet_limit;
-            Label lblAgency = new Label
+            _lblAgency = new Label
             {
                 Text = _user.name + " · Tope: " + FormatHelpers.FormatMoney(displayCupo, "Bs."),
                 Location = new Point(62, 32),
@@ -201,7 +251,7 @@ namespace MHplayTaquilla
                 Font = Theme.FontSmall,
                 ForeColor = Theme.EmeraldText
             };
-            topBar.Controls.Add(lblAgency);
+            topBar.Controls.Add(_lblAgency);
 
             // Navigation tabs: Ventas | Reportes | Resultados | Herramientas
             _btnTabVender = CreateNavButton("Ventas", 270);
@@ -218,6 +268,13 @@ namespace MHplayTaquilla
             topBar.Controls.Add(_btnTabTickets);
             topBar.Controls.Add(_btnTabResultados);
             topBar.Controls.Add(_btnTabImpresora);
+
+            _btnSyncPos = Theme.CreateSecondaryButton("Sincronizar", 34);
+            _btnSyncPos.Width = 108;
+            _btnSyncPos.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnSyncPos.Location = new Point(topBar.Width - 228, 12);
+            _btnSyncPos.Click += async delegate { await SyncPosDataAsync(); };
+            topBar.Controls.Add(_btnSyncPos);
 
             Button btnLogout = Theme.CreateDangerButton("Salir", 34);
             btnLogout.Width = 96;
@@ -586,7 +643,8 @@ namespace MHplayTaquilla
                 Width = 112,
                 Format = DateTimePickerFormat.Custom,
                 CustomFormat = "yyyy-MM-dd",
-                Font = new Font("Consolas", 9f)
+                Font = new Font("Consolas", 9f),
+                Value = GetCaracasNow().Date
             };
             _dtpPosDate.ValueChanged += async delegate { await ReloadPosDrawsAsync(); };
             filterRow2.Controls.Add(_dtpPosDate);
@@ -813,7 +871,11 @@ namespace MHplayTaquilla
             };
             _cmbCurrency.Items.AddRange(new object[] { "Bs.", "$" });
             _cmbCurrency.SelectedIndex = 0;
-            _cmbCurrency.SelectedIndexChanged += delegate { RefreshSlipGrid(); };
+            _cmbCurrency.SelectedIndexChanged += delegate
+            {
+                UpdateAgencyTopeLabel();
+                RefreshSlipGrid();
+            };
             head.Controls.Add(_cmbCurrency);
 
             _btnReprintLast = Theme.CreateSecondaryButton("F8", 26);
@@ -1120,35 +1182,197 @@ namespace MHplayTaquilla
         }
 
         // =====================================================================
-        // TAB 3: RESULTADOS OFICIALES
+        // TAB 3: RESULTADOS OFICIALES (MISMO FORMATO DE BANCA)
         // =====================================================================
+        private static DateTime GetCaracasNow()
+        {
+            return DateTime.UtcNow.AddHours(-4);
+        }
+
         private void BuildResultadosView()
         {
             _viewResultados = new Panel { Dock = DockStyle.Fill, BackColor = Theme.BgCanvas };
             _panelContent.Controls.Add(_viewResultados);
 
-            Panel bar = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Theme.BgSurface, Padding = new Padding(10) };
+            Panel bar = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 56,
+                BackColor = Theme.BgSurface,
+                Padding = new Padding(12, 10, 12, 10)
+            };
+            bar.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.BorderSubtle))
+                {
+                    e.Graphics.DrawLine(pen, 0, bar.Height - 1, bar.Width, bar.Height - 1);
+                }
+            };
             _viewResultados.Controls.Add(bar);
 
-            bar.Controls.Add(new Label { Text = "Fecha de Sorteos:", Location = new Point(10, 15), AutoSize = true, ForeColor = Theme.TextSecondary });
-            _dtpResDate = new DateTimePicker { Location = new Point(140, 12), Width = 135, Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", Font = Theme.FontMono };
+            _dtpResDate = new DateTimePicker
+            {
+                Location = new Point(12, 13),
+                Width = 128,
+                Format = DateTimePickerFormat.Custom,
+                CustomFormat = "yyyy-MM-dd",
+                Font = Theme.FontMono,
+                Value = GetCaracasNow().Date
+            };
+            _dtpResDate.ValueChanged += async delegate
+            {
+                if (_suppressResultsEvents || !_viewResultados.Visible) return;
+                await RefreshResultsAsync();
+            };
             bar.Controls.Add(_dtpResDate);
 
-            Button btnLoadRes = Theme.CreatePrimaryButton("Actualizar Resultados", 32);
-            btnLoadRes.Width = 180;
-            btnLoadRes.Location = new Point(290, 10);
+            _cmbResProduct = new ComboBox
+            {
+                Location = new Point(148, 13),
+                Width = 225,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Theme.BgInput,
+                ForeColor = Theme.TextPrimary,
+                Font = Theme.FontSmall
+            };
+            _cmbResProduct.Items.Add(new ProductFilterItem { Id = 0, Name = "Todos los Productos" });
+            _cmbResProduct.SelectedIndex = 0;
+            _cmbResProduct.SelectedIndexChanged += delegate
+            {
+                if (_suppressResultsEvents) return;
+                PopulateResultsTimeFilter("");
+                RenderResultsGrouped();
+            };
+            bar.Controls.Add(_cmbResProduct);
+
+            _cmbResTime = new ComboBox
+            {
+                Location = new Point(382, 13),
+                Width = 180,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Theme.BgInput,
+                ForeColor = Theme.TextPrimary,
+                Font = Theme.FontSmall
+            };
+            _cmbResTime.Items.Add(new TimeFilterItem { Value = "", Label = "Todos los Horarios" });
+            _cmbResTime.SelectedIndex = 0;
+            _cmbResTime.SelectedIndexChanged += delegate
+            {
+                if (_suppressResultsEvents) return;
+                RenderResultsGrouped();
+            };
+            bar.Controls.Add(_cmbResTime);
+
+            Button btnLoadRes = Theme.CreatePrimaryButton("Buscar", 32);
+            btnLoadRes.Width = 105;
+            btnLoadRes.Location = new Point(570, 12);
             btnLoadRes.Click += async delegate { await RefreshResultsAsync(); };
             bar.Controls.Add(btnLoadRes);
 
-            _gridResults = new DataGridView { Dock = DockStyle.Fill };
-            Theme.StyleDataGrid(_gridResults);
-            _gridResults.Columns.Add("colDateTime", "Fecha / Hora");
-            _gridResults.Columns.Add("colProd", "Producto");
-            _gridResults.Columns.Add("colWinner", "Animalito Ganador");
-            _gridResults.Columns.Add("colCount", "Ganadores");
-            _gridResults.Columns.Add("colPayout", "Total Premios");
-            _viewResultados.Controls.Add(_gridResults);
-            _gridResults.BringToFront();
+            Label lblResSearch = new Label
+            {
+                Text = "Buscar:",
+                AutoSize = true,
+                ForeColor = Theme.TextSecondary,
+                Font = Theme.FontSmall
+            };
+            bar.Controls.Add(lblResSearch);
+
+            _txtResSearch = Theme.CreateTextBox(false);
+            _txtResSearch.Width = 220;
+            _txtResSearch.Font = Theme.FontSmall;
+            _txtResSearch.TextChanged += delegate
+            {
+                if (_suppressResultsEvents) return;
+                RenderResultsGrouped();
+            };
+            bar.Controls.Add(_txtResSearch);
+
+            bar.Resize += delegate
+            {
+                int rightX = Math.Max(750, bar.ClientSize.Width - _txtResSearch.Width - 14);
+                _txtResSearch.Location = new Point(rightX, 14);
+                lblResSearch.Location = new Point(rightX - 58, 17);
+            };
+            int initRightX = Math.Max(750, bar.ClientSize.Width - _txtResSearch.Width - 14);
+            _txtResSearch.Location = new Point(initRightX, 14);
+            lblResSearch.Location = new Point(initRightX - 58, 17);
+
+            Panel resultsWrapper = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Theme.BgCanvas,
+                Padding = new Padding(14)
+            };
+            _viewResultados.Controls.Add(resultsWrapper);
+            resultsWrapper.BringToFront();
+
+            Panel resultsCard = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(8, 14, 20),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            resultsWrapper.Controls.Add(resultsCard);
+
+            Panel cardHeader = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 44,
+                BackColor = Color.FromArgb(16, 24, 33)
+            };
+            cardHeader.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.BorderSubtle))
+                {
+                    e.Graphics.DrawLine(pen, 0, cardHeader.Height - 1, cardHeader.Width, cardHeader.Height - 1);
+                }
+            };
+            resultsCard.Controls.Add(cardHeader);
+
+            _lblResultsHeaderTitle = new Label
+            {
+                Text = "Resultados Ganadores para el " + GetCaracasNow().ToString("yyyy-MM-dd"),
+                Location = new Point(16, 11),
+                AutoSize = true,
+                Font = Theme.FontHeading,
+                ForeColor = Theme.TextPrimary
+            };
+            cardHeader.Controls.Add(_lblResultsHeaderTitle);
+
+            _lblResultsTotalCount = new Label
+            {
+                Text = "0 sorteos",
+                AutoSize = false,
+                Width = 130,
+                Height = 22,
+                TextAlign = ContentAlignment.MiddleRight,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Location = new Point(cardHeader.Width - 146, 11),
+                Font = Theme.FontSmall,
+                ForeColor = Theme.TextMuted
+            };
+            cardHeader.Controls.Add(_lblResultsTotalCount);
+
+            _resultsScrollHost = new DoubleBufferedPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                BackColor = Color.FromArgb(8, 14, 20)
+            };
+            _resultsScrollHost.SizeChanged += delegate
+            {
+                int targetW = Math.Max(320, _resultsScrollHost.ClientSize.Width);
+                foreach (Control ctrl in _resultsScrollHost.Controls)
+                {
+                    if (ctrl.Width != targetW)
+                    {
+                        ctrl.Width = targetW;
+                    }
+                }
+            };
+            resultsCard.Controls.Add(_resultsScrollHost);
+            _resultsScrollHost.BringToFront();
         }
 
         // =====================================================================
@@ -1312,6 +1536,20 @@ namespace MHplayTaquilla
         {
             try
             {
+                try
+                {
+                    HierarchyNode refreshedUser = await _api.RefreshCurrentUserAsync(_user.id);
+                    if (refreshedUser != null)
+                    {
+                        _user = refreshedUser;
+                        Text = "MHplay Taquilla — " + _user.name + " (" + _user.code + ")";
+                    }
+                }
+                catch
+                {
+                    // Conservar usuario de sesion si falla la refrescada de jerarquia
+                }
+
                 List<LotteryProduct> allProds = await _api.GetProductsAsync();
                 _products = allProds.FindAll(delegate(LotteryProduct p) { return p.active == 1; });
                 _topes = await _api.GetTopesAsync();
@@ -1333,7 +1571,9 @@ namespace MHplayTaquilla
                 _btnModeOtros.Visible = hasOthers;
 
                 PopulateProductFilterCombo();
+                PopulateResultsFilters();
                 await ReloadPosDrawsAsync();
+                UpdateAgencyTopeLabel();
                 UpdateComboBuilderUi();
                 RenderAnimalBoard();
                 RefreshSlipGrid();
@@ -1343,6 +1583,71 @@ namespace MHplayTaquilla
                 _lblPosFeedback.ForeColor = Theme.RoseText;
                 _lblPosFeedback.Text = "Error cargando datos: " + ex.Message;
             }
+        }
+
+        private async Task SyncPosDataAsync()
+        {
+            if (_btnSyncPos != null)
+            {
+                _btnSyncPos.Enabled = false;
+                _btnSyncPos.Text = "Sincronizando...";
+            }
+            try
+            {
+                await LoadInitialDataAsync();
+                if (_lblPosFeedback != null)
+                {
+                    _lblPosFeedback.ForeColor = Theme.EmeraldText;
+                    _lblPosFeedback.Text = "Productos, cupos y horarios sincronizados correctamente.";
+                }
+            }
+            finally
+            {
+                if (_btnSyncPos != null)
+                {
+                    _btnSyncPos.Enabled = true;
+                    _btnSyncPos.Text = "Sincronizar";
+                }
+            }
+        }
+
+        private void UpdateAgencyTopeLabel()
+        {
+            if (_lblAgency == null) return;
+            string activeCurr = (_cmbCurrency != null && _cmbCurrency.SelectedItem != null && _cmbCurrency.SelectedItem.ToString() == "$")
+                ? "$"
+                : "Bs.";
+
+            LotteryProduct repProd = null;
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (!opt.Closed && _selectedDrawKeys.Contains(opt.Key) && ProductMatchesMode(opt.Product, _centerMode))
+                {
+                    repProd = opt.Product;
+                    break;
+                }
+            }
+            if (repProd == null)
+            {
+                foreach (LotteryProduct p in _products)
+                {
+                    if (ProductMatchesMode(p, _centerMode))
+                    {
+                        repProd = p;
+                        break;
+                    }
+                }
+            }
+            if (repProd == null && _products.Count > 0)
+            {
+                repProd = _products[0];
+            }
+
+            double displayCupo = repProd != null
+                ? GetEffectiveMaxBet(repProd, "")
+                : (_user.cupo_animalitos > 0 ? _user.cupo_animalitos : _user.max_bet_limit);
+
+            _lblAgency.Text = _user.name + " · Tope: " + FormatHelpers.FormatMoney(displayCupo, activeCurr);
         }
 
         private void ApplyCurrencyPermission()
@@ -1393,6 +1698,53 @@ namespace MHplayTaquilla
             UpdateComboBuilderUi();
         }
 
+        private static bool IsDrawClosedByTime(string dateIso, string drawTime, int closeMinutesBefore)
+        {
+            DateTime caracasNow = GetCaracasNow();
+            string todayCaracasIso = caracasNow.ToString("yyyy-MM-dd");
+            int dateCmp = string.CompareOrdinal(dateIso ?? "", todayCaracasIso);
+            if (dateCmp < 0) return true;
+            if (dateCmp > 0) return false;
+
+            if (string.IsNullOrWhiteSpace(drawTime)) return true;
+            string[] parts = drawTime.Trim().Split(':');
+            int h = 0;
+            int m = 0;
+            if (parts.Length < 2 || !int.TryParse(parts[0], out h) || !int.TryParse(parts[1], out m))
+            {
+                return false;
+            }
+            DateTime drawDt = caracasNow.Date.AddHours(h).AddMinutes(m);
+            int closeMins = closeMinutesBefore > 0 ? closeMinutesBefore : 0;
+            return caracasNow >= drawDt.AddMinutes(-closeMins);
+        }
+
+        private void RefreshOpenDrawsOnClockTick()
+        {
+            if (_viewVender == null || !_viewVender.Visible || _products.Count == 0) return;
+
+            var prevOpen = new HashSet<string>();
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (!opt.Closed) prevOpen.Add(opt.Key);
+            }
+
+            RebuildDrawOptionsList();
+
+            var nextOpen = new HashSet<string>();
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (!opt.Closed) nextOpen.Add(opt.Key);
+            }
+
+            if (!prevOpen.SetEquals(nextOpen))
+            {
+                RenderDrawChecklist();
+                UpdateComboBuilderUi();
+                RenderAnimalBoard();
+            }
+        }
+
         private void RebuildDrawOptionsList()
         {
             string dateIso = _dtpPosDate.Value.ToString("yyyy-MM-dd");
@@ -1415,6 +1767,7 @@ namespace MHplayTaquilla
                     string[] parts = t.Split(':');
                     if (parts.Length > 0) int.TryParse(parts[0], out h);
                     string period = h < 12 ? "M" : (h < 18 ? "T" : "N");
+                    bool timeClosed = IsDrawClosedByTime(dateIso, t, prod.close_minutes_before);
                     bool refClosed = prod.producto_referencia_id.HasValue &&
                                      closedKeys.Contains(prod.producto_referencia_id.Value + "__" + t);
 
@@ -1424,7 +1777,7 @@ namespace MHplayTaquilla
                         Product = prod,
                         DrawTime = t,
                         Period = period,
-                        Closed = closedKeys.Contains(key) || refClosed
+                        Closed = closedKeys.Contains(key) || refClosed || timeClosed
                     });
                 }
             }
@@ -1517,6 +1870,7 @@ namespace MHplayTaquilla
             }
 
             RenderDrawChecklist();
+            UpdateAgencyTopeLabel();
             UpdateComboBuilderUi();
             RenderAnimalBoard();
         }
@@ -1533,6 +1887,7 @@ namespace MHplayTaquilla
             var visible = new List<DrawOption>();
             foreach (DrawOption opt in _allDrawOptions)
             {
+                if (opt.Closed) continue;
                 if (!ProductMatchesMode(opt.Product, _centerMode)) continue;
                 if (filterProdId > 0 && opt.Product.id != filterProdId) continue;
                 visible.Add(opt);
@@ -1592,8 +1947,8 @@ namespace MHplayTaquilla
                     Font = Theme.FontSmall,
                     TextAlign = ContentAlignment.MiddleCenter,
                     Text = (_centerMode == "tripleta")
-                        ? "No hay loterías de Tripleta activas. Actívalas en Productos o ejecuta el SQL 013."
-                        : "No hay sorteos disponibles para esta categoría."
+                        ? "No hay loterías de Tripleta activas disponibles para la venta."
+                        : "No hay sorteos activos disponibles para la venta."
                 };
                 _drawsScrollHost.Controls.Add(emptyLbl);
                 SyncGlobalDrawCheckboxes();
@@ -2349,6 +2704,10 @@ namespace MHplayTaquilla
 
         private double GetEffectiveMaxBet(LotteryProduct product, string animalNumber)
         {
+            string targetMoneda = (_cmbCurrency != null && _cmbCurrency.SelectedItem != null && _cmbCurrency.SelectedItem.ToString() == "$")
+                ? "DOLARES"
+                : "BOLIVARES";
+
             double typeDefaultCap;
             if (FormatHelpers.IsTripleProduct(product))
             {
@@ -2368,7 +2727,6 @@ namespace MHplayTaquilla
             double prodBaseCap = product.cupo_base_max > 0
                 ? Math.Min(product.max_bet, product.cupo_base_max)
                 : product.max_bet;
-            double effectiveMax = typeDefaultCap > 0 ? Math.Min(prodBaseCap, typeDefaultCap) : prodBaseCap;
 
             var bestByNode = new Dictionary<int, TopeJugada>();
             var bestSpecByNode = new Dictionary<int, int>();
@@ -2376,6 +2734,10 @@ namespace MHplayTaquilla
             foreach (TopeJugada tj in _topes)
             {
                 if (!tj.activo) continue;
+                string tjMoneda = string.IsNullOrWhiteSpace(tj.moneda)
+                    ? "BOLIVARES"
+                    : tj.moneda.Trim().ToUpperInvariant();
+                if (tjMoneda != targetMoneda) continue;
                 if (tj.producto_id.HasValue && tj.producto_id.Value != product.id) continue;
                 if (!string.IsNullOrEmpty(tj.numero_animal) && tj.numero_animal != animalNumber) continue;
 
@@ -2389,9 +2751,26 @@ namespace MHplayTaquilla
                 }
             }
 
-            foreach (TopeJugada best in bestByNode.Values)
+            double effectiveMax;
+            if (bestByNode.ContainsKey(_user.id))
             {
-                if (best.monto_maximo < effectiveMax) effectiveMax = best.monto_maximo;
+                effectiveMax = bestByNode[_user.id].monto_maximo;
+            }
+            else if (targetMoneda == "BOLIVARES" && typeDefaultCap > 0)
+            {
+                effectiveMax = typeDefaultCap;
+            }
+            else
+            {
+                effectiveMax = prodBaseCap;
+            }
+
+            foreach (KeyValuePair<int, TopeJugada> kv in bestByNode)
+            {
+                if (kv.Key != _user.id && kv.Value.monto_maximo < effectiveMax)
+                {
+                    effectiveMax = kv.Value.monto_maximo;
+                }
             }
             return effectiveMax;
         }
@@ -3048,28 +3427,366 @@ namespace MHplayTaquilla
             }
         }
 
+        private int GetSelectedResProductId()
+        {
+            if (_cmbResProduct == null) return 0;
+            var item = _cmbResProduct.SelectedItem as ProductFilterItem;
+            return item != null ? item.Id : 0;
+        }
+
+        private string GetSelectedResDrawTime()
+        {
+            if (_cmbResTime == null) return "";
+            var item = _cmbResTime.SelectedItem as TimeFilterItem;
+            return item != null ? (item.Value ?? "") : "";
+        }
+
+        private void PopulateResultsFilters()
+        {
+            if (_cmbResProduct == null) return;
+            int prevProdId = GetSelectedResProductId();
+            string prevTime = GetSelectedResDrawTime();
+
+            _suppressResultsEvents = true;
+            _cmbResProduct.Items.Clear();
+            _cmbResProduct.Items.Add(new ProductFilterItem { Id = 0, Name = "Todos los Productos" });
+            int selectedIdx = 0;
+            foreach (LotteryProduct p in _products)
+            {
+                int idx = _cmbResProduct.Items.Add(new ProductFilterItem
+                {
+                    Id = p.id,
+                    Name = p.name + " (" + p.code + ")"
+                });
+                if (p.id == prevProdId) selectedIdx = idx;
+            }
+            _cmbResProduct.SelectedIndex = selectedIdx;
+            _suppressResultsEvents = false;
+
+            PopulateResultsTimeFilter(prevTime);
+        }
+
+        private void PopulateResultsTimeFilter(string preferredTime)
+        {
+            if (_cmbResTime == null) return;
+            int prodId = GetSelectedResProductId();
+            var uniqueTimes = new List<string>();
+
+            if (prodId > 0)
+            {
+                LotteryProduct prod = _products.Find(delegate(LotteryProduct p) { return p.id == prodId; });
+                if (prod != null && prod.draw_times != null)
+                {
+                    foreach (string t in prod.draw_times)
+                    {
+                        if (!string.IsNullOrWhiteSpace(t) && !uniqueTimes.Contains(t))
+                        {
+                            uniqueTimes.Add(t);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                foreach (LotteryProduct p in _products)
+                {
+                    if (p.draw_times == null) continue;
+                    foreach (string t in p.draw_times)
+                    {
+                        if (!string.IsNullOrWhiteSpace(t) && !uniqueTimes.Contains(t))
+                        {
+                            uniqueTimes.Add(t);
+                        }
+                    }
+                }
+                uniqueTimes.Sort(StringComparer.Ordinal);
+            }
+
+            _suppressResultsEvents = true;
+            _cmbResTime.Items.Clear();
+            _cmbResTime.Items.Add(new TimeFilterItem { Value = "", Label = "Todos los Horarios" });
+            int selectedIdx = 0;
+            foreach (string t in uniqueTimes)
+            {
+                int idx = _cmbResTime.Items.Add(new TimeFilterItem
+                {
+                    Value = t,
+                    Label = FormatHelpers.FormatDrawTime12h(t) + " (" + t + ")"
+                });
+                if (!string.IsNullOrEmpty(preferredTime) && t == preferredTime)
+                {
+                    selectedIdx = idx;
+                }
+            }
+            _cmbResTime.SelectedIndex = selectedIdx;
+            _suppressResultsEvents = false;
+        }
+
         private async Task RefreshResultsAsync()
         {
+            _resultsLoading = true;
+            RenderResultsGrouped();
             try
             {
                 string dateIso = _dtpResDate.Value.ToString("yyyy-MM-dd");
                 List<DrawResult> draws = await _api.GetDrawsAsync(dateIso);
-                _gridResults.Rows.Clear();
-                foreach (DrawResult d in draws)
-                {
-                    _gridResults.Rows.Add(
-                        d.draw_date + " · " + FormatHelpers.FormatDrawTime12h(d.draw_time),
-                        d.product_name + " (" + d.product_code + ")",
-                        "#" + d.winning_number + " " + d.winning_animal,
-                        d.winning_tickets_count.ToString(),
-                        FormatHelpers.FormatMoney(d.total_payout, "Bs.")
-                    );
-                }
+                _loadedResults = draws ?? new List<DrawResult>();
             }
             catch (Exception ex)
             {
+                _loadedResults = new List<DrawResult>();
                 MessageBox.Show("Error consultando resultados: " + ex.Message, "MHplay", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+            finally
+            {
+                _resultsLoading = false;
+                RenderResultsGrouped();
+            }
+        }
+
+        private void RenderResultsGrouped()
+        {
+            if (_resultsScrollHost == null) return;
+
+            string dateIso = _dtpResDate.Value.ToString("yyyy-MM-dd");
+            int selectedProdId = GetSelectedResProductId();
+            string selectedTime = GetSelectedResDrawTime();
+            string query = (_txtResSearch != null ? _txtResSearch.Text : "").Trim().ToLowerInvariant();
+
+            DateTime caracasNow = GetCaracasNow();
+            string todayIso = caracasNow.ToString("yyyy-MM-dd");
+            string currentTime = caracasNow.ToString("HH:mm");
+
+            var seen = new HashSet<string>();
+            var filtered = new List<DrawResult>();
+
+            foreach (DrawResult d in _loadedResults)
+            {
+                if (d == null) continue;
+                if (!string.Equals(d.draw_date, dateIso, StringComparison.Ordinal)) continue;
+                if (string.Equals(dateIso, todayIso, StringComparison.Ordinal) &&
+                    string.CompareOrdinal(d.draw_time ?? "", currentTime) > 0)
+                {
+                    continue;
+                }
+                if (selectedProdId > 0 && d.product_id != selectedProdId) continue;
+                if (!string.IsNullOrEmpty(selectedTime) && !string.Equals(d.draw_time, selectedTime, StringComparison.Ordinal)) continue;
+
+                LotteryProduct prod = _products.Find(delegate(LotteryProduct p) { return p.id == d.product_id; });
+                if (prod != null && prod.draw_times != null && prod.draw_times.Count > 0)
+                {
+                    if (!prod.draw_times.Contains(d.draw_time)) continue;
+                }
+
+                if (!string.IsNullOrEmpty(query))
+                {
+                    string hay = ((d.product_name ?? "") + " " + (d.product_code ?? "") + " " + (d.winning_number ?? "") + " " + (d.winning_animal ?? "")).ToLowerInvariant();
+                    if (!hay.Contains(query)) continue;
+                }
+
+                string dedupeKey = d.product_id + "-" + d.draw_date + "-" + d.draw_time;
+                if (seen.Add(dedupeKey))
+                {
+                    filtered.Add(d);
+                }
+            }
+
+            filtered.Sort(delegate(DrawResult a, DrawResult b)
+            {
+                return string.CompareOrdinal(a.draw_time ?? "", b.draw_time ?? "");
+            });
+
+            var groupOrder = new List<string>();
+            var groupMap = new Dictionary<string, ResultGroup>();
+            foreach (DrawResult d in filtered)
+            {
+                string gKey = d.product_id + "-" + (d.product_name ?? "");
+                ResultGroup grp;
+                if (!groupMap.TryGetValue(gKey, out grp))
+                {
+                    grp = new ResultGroup
+                    {
+                        ProductName = d.product_name ?? "",
+                        ProductCode = d.product_code ?? "",
+                        Draws = new List<DrawResult>()
+                    };
+                    groupMap[gKey] = grp;
+                    groupOrder.Add(gKey);
+                }
+                grp.Draws.Add(d);
+            }
+
+            _lblResultsHeaderTitle.Text = "Resultados Ganadores para el " + dateIso;
+            _lblResultsTotalCount.Text = filtered.Count + " sorteos";
+
+            _resultsScrollHost.SuspendLayout();
+            _resultsScrollHost.AutoScrollPosition = new Point(0, 0);
+            _resultsScrollHost.Controls.Clear();
+
+            int hostWidth = Math.Max(320, _resultsScrollHost.ClientSize.Width);
+
+            if (_resultsLoading)
+            {
+                Label lblLoad = new Label
+                {
+                    Location = new Point(0, 20),
+                    Size = new Size(hostWidth, 90),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Font = Theme.FontSmall,
+                    ForeColor = Theme.TextMuted,
+                    Text = "Consultando resultados oficiales del dia..."
+                };
+                _resultsScrollHost.Controls.Add(lblLoad);
+                _resultsScrollHost.ResumeLayout(true);
+                return;
+            }
+
+            if (groupOrder.Count == 0)
+            {
+                Label lblEmpty = new Label
+                {
+                    Location = new Point(0, 20),
+                    Size = new Size(hostWidth, 90),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Font = Theme.FontBody,
+                    ForeColor = Theme.TextMuted,
+                    Text = "No hay resultados ganadores publicados para la fecha " + dateIso + " y filtros seleccionados."
+                };
+                _resultsScrollHost.Controls.Add(lblEmpty);
+                _resultsScrollHost.ResumeLayout(true);
+                return;
+            }
+
+            const int headerH = 34;
+            const int subHeaderH = 26;
+            const int rowH = 38;
+            int y = 0;
+
+            foreach (string gKey in groupOrder)
+            {
+                ResultGroup grp = groupMap[gKey];
+                int panelHeight = headerH + subHeaderH + (grp.Draws.Count * rowH);
+
+                var grpPanel = new DoubleBufferedPanel
+                {
+                    Location = new Point(0, y),
+                    Size = new Size(hostWidth, panelHeight),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    BackColor = Color.FromArgb(8, 14, 20),
+                    Tag = grp
+                };
+
+                grpPanel.Paint += delegate(object sender, PaintEventArgs e)
+                {
+                    Control pCtrl = sender as Control;
+                    ResultGroup capturedGrp = pCtrl != null ? (pCtrl.Tag as ResultGroup) : null;
+                    if (pCtrl == null || capturedGrp == null) return;
+
+                    Graphics g = e.Graphics;
+                    int w = pCtrl.ClientSize.Width;
+                    int col2X = Math.Max(220, w / 3);
+
+                    // Group title header (e.g. "Triple Centena (TPC)")
+                    using (var headerBrush = new SolidBrush(Color.FromArgb(24, 34, 46)))
+                    {
+                        g.FillRectangle(headerBrush, 0, 0, w, headerH);
+                    }
+                    TextRenderer.DrawText(
+                        g,
+                        capturedGrp.ProductName + " (" + capturedGrp.ProductCode + ")",
+                        Theme.FontBodyBold,
+                        new Rectangle(16, 0, Math.Max(100, w - 120), headerH),
+                        Color.White,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis
+                    );
+                    TextRenderer.DrawText(
+                        g,
+                        capturedGrp.Draws.Count + " sorteos",
+                        Theme.FontSmall,
+                        new Rectangle(Math.Max(0, w - 110), 0, 94, headerH),
+                        Theme.TextMuted,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Right
+                    );
+
+                    // Column subheader
+                    using (var subBrush = new SolidBrush(Color.FromArgb(13, 20, 28)))
+                    {
+                        g.FillRectangle(subBrush, 0, headerH, w, subHeaderH);
+                    }
+                    using (var borderPen = new Pen(Color.FromArgb(30, 42, 56)))
+                    {
+                        g.DrawLine(borderPen, 0, headerH + subHeaderH - 1, w, headerH + subHeaderH - 1);
+                    }
+                    TextRenderer.DrawText(
+                        g,
+                        "Horario",
+                        Theme.FontSmall,
+                        new Rectangle(16, headerH, col2X - 24, subHeaderH),
+                        Theme.TextMuted,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left
+                    );
+                    TextRenderer.DrawText(
+                        g,
+                        "Número / Animalito Ganador",
+                        Theme.FontSmall,
+                        new Rectangle(col2X, headerH, Math.Max(100, w - col2X - 16), subHeaderH),
+                        Theme.TextMuted,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left
+                    );
+
+                    // Rows
+                    int ry = headerH + subHeaderH;
+                    using (var rowEven = new SolidBrush(Color.FromArgb(8, 14, 20)))
+                    using (var rowOdd = new SolidBrush(Color.FromArgb(11, 18, 26)))
+                    using (var rowLine = new Pen(Color.FromArgb(22, 33, 45)))
+                    {
+                        for (int i = 0; i < capturedGrp.Draws.Count; i++)
+                        {
+                            DrawResult d = capturedGrp.Draws[i];
+                            g.FillRectangle(i % 2 == 0 ? rowEven : rowOdd, 0, ry, w, rowH);
+                            g.DrawLine(rowLine, 0, ry + rowH - 1, w, ry + rowH - 1);
+
+                            string time12 = FormatHelpers.FormatDrawTime12h(d.draw_time);
+                            Size timeSize = TextRenderer.MeasureText(g, time12, Theme.FontMono, new Size(col2X - 24, rowH), TextFormatFlags.NoPadding);
+                            TextRenderer.DrawText(
+                                g,
+                                time12,
+                                Theme.FontMono,
+                                new Rectangle(16, ry, timeSize.Width + 6, rowH),
+                                Theme.TextPrimary,
+                                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding
+                            );
+                            TextRenderer.DrawText(
+                                g,
+                                "(" + (d.draw_time ?? "") + ")",
+                                Theme.FontSmall,
+                                new Rectangle(16 + timeSize.Width + 10, ry, Math.Max(60, col2X - (16 + timeSize.Width + 14)), rowH),
+                                Theme.TextMuted,
+                                TextFormatFlags.VerticalCenter | TextFormatFlags.Left
+                            );
+
+                            string winnerText = "#" + (d.winning_number ?? "") + " " + (d.winning_animal ?? "");
+                            TextRenderer.DrawText(
+                                g,
+                                winnerText,
+                                Theme.FontMonoBold,
+                                new Rectangle(col2X, ry, Math.Max(120, w - col2X - 16), rowH),
+                                Theme.EmeraldText,
+                                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis
+                            );
+
+                            ry += rowH;
+                        }
+                    }
+                };
+
+                _resultsScrollHost.Controls.Add(grpPanel);
+                y += panelHeight;
+            }
+
+            _resultsScrollHost.ResumeLayout(true);
         }
 
         private async Task SavePrinterSettingsAsync()

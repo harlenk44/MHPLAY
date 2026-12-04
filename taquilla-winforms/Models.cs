@@ -192,7 +192,15 @@ namespace MHplayTaquilla
         public int? producto_id { get; set; }
         public string producto_nombre { get; set; }
         public string numero_animal { get; set; }
+        public string moneda { get; set; }
+        public double porcentaje { get; set; }
+        public double participa { get; set; }
+        public double limite_minimo { get; set; }
+        public double venta_fraccion { get; set; }
         public double monto_maximo { get; set; }
+        public double limite_tiempo { get; set; }
+        public double limite_final { get; set; }
+        public double limite_terminal { get; set; }
         public bool activo { get; set; }
     }
 
