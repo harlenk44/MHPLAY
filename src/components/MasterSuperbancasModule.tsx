@@ -1,7 +1,11 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {Building2, Edit3, Plus, RefreshCw, X} from 'lucide-react';
+import {Building2, Edit3, PackageCheck, Plus, RefreshCw, X} from 'lucide-react';
 import {api} from '../lib/api';
-import {formatMoney, type MasterSuperbanca} from '../shared/animalitos';
+import {
+  formatMoney,
+  type MasterSuperbanca,
+  type MasterSuperbancaProductSummary,
+} from '../shared/animalitos';
 import {
   EMPTY_FISCAL_FORM,
   FiscalDataAccordion,
@@ -13,6 +17,7 @@ import {
   validateGameTypeConfig,
   type GameTypeConfigValues,
 } from './GameTypeConfigSection';
+import {MasterSuperbancaProductosModule} from './MasterSuperbancaProductosModule';
 
 interface MasterSuperbancasModuleProps {
   onRefreshWorkspace: () => Promise<void>;
@@ -22,6 +27,10 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
   onRefreshWorkspace,
 }) => {
   const [superbancas, setSuperbancas] = useState<MasterSuperbanca[]>([]);
+  const [productSummaries, setProductSummaries] = useState<
+    Record<number, MasterSuperbancaProductSummary>
+  >({});
+  const [productsModalSbId, setProductsModalSbId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
 
   // Create form
@@ -52,11 +61,25 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
 
   const [msg, setMsg] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
 
+  const loadProductSummaries = useCallback(async () => {
+    try {
+      const prodRes = await api.masterGetSuperbancaProducts();
+      const map: Record<number, MasterSuperbancaProductSummary> = {};
+      for (const s of prodRes.summaries || []) {
+        map[s.superbanca_id] = s;
+      }
+      setProductSummaries(map);
+    } catch {
+      // Si la migración 020 aún no se ejecuta en Supabase, no bloquea el módulo
+    }
+  }, []);
+
   const loadSuperbancas = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.masterGetSuperbancas();
       setSuperbancas(res.superbancas || []);
+      await loadProductSummaries();
     } catch (err) {
       setMsg({
         type: 'err',
@@ -65,7 +88,7 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadProductSummaries]);
 
   useEffect(() => {
     loadSuperbancas();
@@ -542,14 +565,26 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
                     </button>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => startEdit(sb)}
-                      className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/[0.12] whitespace-nowrap shrink-0"
-                    >
-                      <Edit3 className="h-3 w-3" />
-                      Editar / Clave
-                    </button>
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setProductsModalSbId(sb.usuario_id)}
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap shrink-0 tabular-nums"
+                      >
+                        <PackageCheck className="h-3 w-3" />
+                        {productSummaries[sb.usuario_id]
+                          ? `Productos (${productSummaries[sb.usuario_id].enabled_products}/${productSummaries[sb.usuario_id].total_products})`
+                          : 'Productos'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEdit(sb)}
+                        className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/[0.12] whitespace-nowrap shrink-0"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        Editar / Clave
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))
@@ -557,6 +592,16 @@ export const MasterSuperbancasModule: React.FC<MasterSuperbancasModuleProps> = (
           </tbody>
         </table>
       </div>
+
+      {productsModalSbId !== null && (
+        <MasterSuperbancaProductosModule
+          initialSuperbancaId={productsModalSbId}
+          onClose={() => setProductsModalSbId(null)}
+          onSaved={async () => {
+            await Promise.all([loadProductSummaries(), onRefreshWorkspace()]);
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -21,6 +21,7 @@ import type {
   MasterRiskLimit,
   MasterRiskMonitorResponse,
   MasterSuperbanca,
+  MasterSuperbancaProductsResponse,
   PrinterSettings,
   RbacManageableRole,
   RbacPermissionKey,
@@ -699,6 +700,37 @@ export const api = {
       p_direccion_fiscal: payload.direccion_fiscal === undefined ? null : payload.direccion_fiscal,
       p_telefono_contacto: payload.telefono_contacto === undefined ? null : payload.telefono_contacto,
     }),
+
+  masterGetSuperbancaProducts: (superbancaId?: number) =>
+    rpc<MasterSuperbancaProductsResponse>('mhplay_master_get_superbanca_products', {
+      p_superbanca_id: superbancaId ?? null,
+    }),
+
+  masterSetSuperbancaProduct: (payload: {
+    superbanca_id: number;
+    producto_id: number;
+    habilitado: boolean;
+  }) =>
+    rpc<{ok: boolean; superbanca_id: number; producto_id: number; habilitado: boolean}>(
+      'mhplay_master_set_superbanca_product',
+      {
+        p_superbanca_id: payload.superbanca_id,
+        p_producto_id: payload.producto_id,
+        p_habilitado: payload.habilitado,
+      }
+    ),
+
+  masterSetSuperbancaProductsBulk: (payload: {
+    superbanca_id: number;
+    enabled_product_ids: number[];
+  }) =>
+    rpc<{ok: boolean; superbanca_id: number; enabled_count: number}>(
+      'mhplay_master_set_superbanca_products_bulk',
+      {
+        p_superbanca_id: payload.superbanca_id,
+        p_enabled_product_ids: payload.enabled_product_ids,
+      }
+    ),
 
   // ---- Módulo Máster 3: Superbanca Maestra (Solo Ventas) ----
   masterGetMaestras: () =>
