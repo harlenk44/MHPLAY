@@ -8,7 +8,6 @@ import {
   LogOut,
   Menu,
   Network,
-  Store,
   Ticket as TicketIcon,
   TrendingUp,
   Users,
@@ -561,13 +560,6 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <a
-              href="/taquilla"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 whitespace-nowrap"
-            >
-              <Store className="h-3.5 w-3.5" />
-              Portal Taquilla
-            </a>
             <div className="text-xs font-medium text-slate-300 whitespace-nowrap">
               {currentUser.name} · <span className="font-mono text-emerald-300">{currentUser.code}</span>
             </div>
