@@ -105,7 +105,12 @@ export default function TaquillaApp() {
         />
       )}
 
-      <ThermalReceipt ticket={ticketToPrint} settings={printerSettings} isPrintMount />
+      <ThermalReceipt
+        ticket={ticketToPrint}
+        settings={printerSettings}
+        products={products}
+        isPrintMount
+      />
 
       <InstallTaquillaModal
         open={installModalOpen}

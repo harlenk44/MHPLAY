@@ -1,10 +1,10 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {Award, CheckCircle2, Trophy} from 'lucide-react';
 import {api} from '../lib/api';
+import {getCaracasTodayISO} from '../shared/resultsParser';
 import {
   formatDrawTime12h,
   formatMoney,
-  getLocalTodayISO,
   isTerminalProduct,
   isTripleProduct,
   isTripletaProduct,
@@ -31,10 +31,10 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
   const canPublish = (userRole === 'superbanca' || userRole === 'banca') && canPublishOverride;
   const [draws, setDraws] = useState<DrawResult[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filterDate, setFilterDate] = useState(getLocalTodayISO());
+  const [filterDate, setFilterDate] = useState(getCaracasTodayISO());
 
   const [selectedProductId, setSelectedProductId] = useState<number>(products[0]?.id ?? 1);
-  const [drawDate, setDrawDate] = useState(getLocalTodayISO());
+  const [drawDate, setDrawDate] = useState(getCaracasTodayISO());
   const [drawTime, setDrawTime] = useState<string>(products[0]?.draw_times[0] ?? '09:00');
   const [winningNumber, setWinningNumber] = useState<string>('0');
   const [submitting, setSubmitting] = useState(false);
@@ -235,6 +235,9 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
                   {selectedProduct.animals.map((a) => (
                     <option key={a.number} value={a.number}>
                       #{a.number} — {a.name}
+                      {typeof a.multiplier === 'number' && a.multiplier > 0
+                        ? ` (${a.multiplier}x)`
+                        : ''}
                     </option>
                   ))}
                 </select>
@@ -315,21 +318,18 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
                 <th className="px-4 py-3.5">Fecha / Hora</th>
                 <th className="px-4 py-3.5">Producto</th>
                 <th className="px-4 py-3.5">Número / Jugada Ganadora</th>
-                <th className="px-4 py-3.5 text-right">Tickets Ganadores</th>
-                <th className="px-4 py-3.5 text-right">Total Premios</th>
-                <th className="px-4 py-3.5">Publicado por</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.08]">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-400">
+                  <td colSpan={3} className="px-4 py-8 text-center text-xs text-slate-400">
                     Cargando sorteos...
                   </td>
                 </tr>
               ) : draws.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-400">
+                  <td colSpan={3} className="px-4 py-10 text-center text-sm text-slate-400">
                     No hay resultados cargados para la fecha seleccionada.
                   </td>
                 </tr>
@@ -348,13 +348,6 @@ export const PremiacionPanel: React.FC<PremiacionPanelProps> = ({
                     <td className="px-4 py-3.5 font-mono text-sm font-bold text-emerald-300 tabular-nums">
                       #{d.winning_number} {d.winning_animal}
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-white tabular-nums">
-                      {d.winning_tickets_count}
-                    </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-xs font-bold text-amber-300 tabular-nums">
-                      {formatMoney(d.total_payout)}
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-300">{d.published_by_name}</td>
                   </tr>
                 ))
               )}

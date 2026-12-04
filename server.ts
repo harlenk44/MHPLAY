@@ -15,10 +15,18 @@ import {
   STANDARD_38_ANIMALITOS,
   normalizeAnimalNumber,
   type AnimalitoEntry,
+  type ApiProviderType,
+  type ExtractedDrawItem,
   type HierarchyNode,
   type Role,
   type TicketStatus,
 } from './src/shared/animalitos.ts';
+import {
+  DEFAULT_DUAL_SYNC_ENDPOINTS,
+  fetchExternalDrawSource,
+  getCaracasTodayISO,
+  reconcileExtractedDraws,
+} from './src/shared/resultsParser.ts';
 
 dotenv.config();
 
@@ -1937,189 +1945,26 @@ async function verifySupabaseMasterToken(mhplayToken: string): Promise<boolean> 
   }
 }
 
-function normalizeTimeTo24h(raw: string): string | null {
-  const clean = raw.trim().toUpperCase();
-  const match = clean.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/);
-  if (!match) return null;
-  let h = Number.parseInt(match[1], 10);
-  const m = match[2];
-  const ampm = match[3];
-  if (ampm === 'PM' && h < 12) h += 12;
-  if (ampm === 'AM' && h === 12) h = 0;
-  if (h < 0 || h > 23) return null;
-  return `${String(h).padStart(2, '0')}:${m}`;
-}
-
-interface ExtractedDrawItem {
-  external_key: string;
-  product_code: string;
-  draw_date: string;
-  draw_time: string;
-  winning_number: string;
-  raw_snippet?: string;
-}
-
-function parseExternalProviderPayload(
-  rawBody: string,
-  contentType: string,
-  mapping: Record<string, string>,
-  fallbackDate: string
-): ExtractedDrawItem[] {
-  const results: ExtractedDrawItem[] = [];
-  const entries = Object.entries(mapping || {}).filter(
-    ([ext, code]) => ext.trim().length > 0 && String(code).trim().length > 0
-  );
-
-  const resolveProductCode = (candidate: string): string | null => {
-    const norm = candidate.trim().toLowerCase();
-    for (const [extKey, prodCode] of entries) {
-      if (norm === extKey.toLowerCase() || norm.includes(extKey.toLowerCase())) {
-        return String(prodCode).trim().toUpperCase();
-      }
-    }
-    if (entries.length === 0 && /^[A-Z0-9]{2,8}$/i.test(candidate.trim())) {
-      return candidate.trim().toUpperCase();
-    }
-    return null;
-  };
-
-  if (contentType.includes('application/json') || rawBody.trim().startsWith('{') || rawBody.trim().startsWith('[')) {
-    try {
-      const parsed = JSON.parse(rawBody) as unknown;
-      const list: unknown[] = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray((parsed as {results?: unknown[]})?.results)
-        ? ((parsed as {results: unknown[]}).results)
-        : Array.isArray((parsed as {data?: unknown[]})?.data)
-        ? ((parsed as {data: unknown[]}).data)
-        : [];
-
-      for (const item of list) {
-        if (!item || typeof item !== 'object') continue;
-        const rec = item as Record<string, unknown>;
-        const rawGame = String(
-          rec.product_code ?? rec.game ?? rec.lottery ?? rec.loteria ?? rec.producto ?? rec.name ?? ''
-        );
-        const productCode = resolveProductCode(rawGame);
-        const rawTime = String(rec.draw_time ?? rec.time ?? rec.hora ?? rec.sorteo ?? '');
-        const drawTime = normalizeTimeTo24h(rawTime);
-        const rawNum = String(
-          rec.winning_number ?? rec.number ?? rec.numero ?? rec.result ?? rec.resultado ?? ''
-        ).trim();
-        const rawDate = String(rec.draw_date ?? rec.date ?? rec.fecha ?? fallbackDate).slice(0, 10);
-        if (productCode && drawTime && /^\d{1,3}$/.test(rawNum)) {
-          results.push({
-            external_key: rawGame || productCode,
-            product_code: productCode,
-            draw_date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : fallbackDate,
-            draw_time: drawTime,
-            winning_number: rawNum,
-          });
-        }
-      }
-
-      if (results.length === 0 && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-          const productCode = resolveProductCode(k);
-          if (!productCode || !v || typeof v !== 'object') continue;
-          for (const [timeKey, val] of Object.entries(v as Record<string, unknown>)) {
-            const drawTime = normalizeTimeTo24h(timeKey);
-            const rawNum = String(
-              typeof val === 'object' && val !== null
-                ? (val as Record<string, unknown>).number ??
-                  (val as Record<string, unknown>).numero ??
-                  ''
-                : val ?? ''
-            ).trim();
-            if (drawTime && /^\d{1,3}$/.test(rawNum)) {
-              results.push({
-                external_key: k,
-                product_code: productCode,
-                draw_date: fallbackDate,
-                draw_time: drawTime,
-                winning_number: rawNum,
-              });
-            }
-          }
-        }
-      }
-      if (results.length > 0) return results;
-    } catch {
-      // Fallback to HTML/text parsing below
-    }
-  }
-
-  // HTML scraping parser (TuAzar, Lotería de Hoy, etc.)
-  const plain = rawBody
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/\s+/g, ' ');
-
-  for (const [extKey, prodCode] of entries) {
-    const idx = plain.toLowerCase().indexOf(extKey.toLowerCase());
-    if (idx === -1) continue;
-    const windowSlice = plain.slice(idx, idx + 1800);
-    const pairRegex = /(\d{1,2}:\d{2}\s*(?:AM|PM)?)\s*[-–:|•]?\s*(?:#|N°|No\.?)?\s*(\d{1,3})\b/gi;
-    let m: RegExpExecArray | null;
-    while ((m = pairRegex.exec(windowSlice)) !== null) {
-      const drawTime = normalizeTimeTo24h(m[1]);
-      const winNum = m[2].trim();
-      if (drawTime && /^\d{1,3}$/.test(winNum)) {
-        results.push({
-          external_key: extKey,
-          product_code: String(prodCode).trim().toUpperCase(),
-          draw_date: fallbackDate,
-          draw_time: drawTime,
-          winning_number: winNum,
-          raw_snippet: m[0].slice(0, 60),
-        });
-      }
-    }
-  }
-
-  return results;
-}
-
 async function fetchExternalApiForProvider(params: {
   endpoint_url: string;
+  tipo?: ApiProviderType;
   api_token?: string;
-  mapeo_productos_json: Record<string, string>;
+  mapeo_productos_json?: Record<string, string>;
   target_date?: string;
 }): Promise<ExtractedDrawItem[]> {
   const safeUrl = await assertSafeOutboundUrl(params.endpoint_url);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
-  try {
-    const headers: Record<string, string> = {
-      Accept: 'application/json, text/html, */*',
-      'User-Agent': 'MHplay-ResultSync/1.0',
-    };
-    if (params.api_token && params.api_token.trim()) {
-      headers.Authorization = `Bearer ${params.api_token.trim()}`;
-      headers['X-API-Key'] = params.api_token.trim();
-    }
-    const resp = await fetch(safeUrl.toString(), {
-      method: 'GET',
-      headers,
-      signal: controller.signal,
-    });
-    if (!resp.ok) {
-      throw new Error(`El proveedor respondió HTTP ${resp.status}.`);
-    }
-    const text = await resp.text();
-    const contentType = resp.headers.get('content-type') || '';
-    const todayIso = new Date().toISOString().slice(0, 10);
-    return parseExternalProviderPayload(
-      text,
-      contentType,
-      params.mapeo_productos_json || {},
-      params.target_date || todayIso
-    );
-  } finally {
-    clearTimeout(timer);
+  const hostLower = safeUrl.hostname.toLowerCase();
+  if (hostLower.includes('elguacharitomillonario.com') || hostLower.includes('api.lotterly.co')) {
+    await assertSafeOutboundUrl('https://api.lotterly.co/v1/results/el-guacharito-millonario/');
   }
+  const {extracted} = await fetchExternalDrawSource({
+    endpoint_url: safeUrl.toString(),
+    tipo: params.tipo,
+    api_token: params.api_token,
+    mapeo_productos_json: params.mapeo_productos_json || {},
+    target_date: params.target_date,
+  });
+  return extracted;
 }
 
 // Background polling state kept strictly in server memory per registered Master session
@@ -2138,10 +1983,12 @@ setInterval(async () => {
       activeCronSession = null;
       return;
     }
+    const targetDate = getCaracasTodayISO();
     const [provRes, prodRes] = await Promise.all([
       callSupabaseRpc('mhplay_master_get_api_providers', session.masterToken) as Promise<{
         providers?: Array<{
           id: number;
+          tipo: ApiProviderType;
           endpoint_url: string;
           api_token?: string;
           intervalo_minutos: number;
@@ -2166,40 +2013,35 @@ setInterval(async () => {
     );
 
     const now = Date.now();
-    for (const prov of providers) {
+    const dueProviders = providers.filter((prov) => {
       const lastRun = session.lastRunByProvider.get(prov.id) ?? 0;
       const intervalMs = Math.max(1, prov.intervalo_minutos || 5) * 60 * 1000;
-      if (now - lastRun < intervalMs) continue;
+      return now - lastRun >= intervalMs;
+    });
+    if (dueProviders.length === 0) return;
+
+    const primaryResults: ExtractedDrawItem[] = [];
+    const secondaryResults: ExtractedDrawItem[] = [];
+    for (const prov of dueProviders) {
       session.lastRunByProvider.set(prov.id, now);
       try {
         const extracted = await fetchExternalApiForProvider({
           endpoint_url: prov.endpoint_url,
+          tipo: prov.tipo,
           api_token: prov.api_token,
           mapeo_productos_json: prov.mapeo_productos_json,
+          target_date: targetDate,
         });
-        let awarded = 0;
-        for (const item of extracted) {
-          const prod = autoProducts.get(item.product_code.toUpperCase());
-          if (!prod || !prod.draw_times.includes(item.draw_time)) continue;
-          try {
-            await callSupabaseRpc('mhplay_master_publish_or_edit_draw', session.masterToken, {
-              p_product_id: prod.id,
-              p_draw_date: item.draw_date,
-              p_draw_time: item.draw_time,
-              p_winning_number: item.winning_number,
-              p_origen: 'api',
-              p_provider_id: prov.id,
-              p_raw_payload: item,
-            });
-            awarded += 1;
-          } catch {
-            // Skip draws already awarded or invalid for this product
-          }
-        }
+        const withProv = extracted.map((item) => ({...item, provider_id: prov.id}));
+        const isSecondary =
+          prov.tipo === 'tuazar' || prov.endpoint_url.toLowerCase().includes('tuazar.com');
+        if (isSecondary) secondaryResults.push(...withProv);
+        else primaryResults.push(...withProv);
+
         await callSupabaseRpc('mhplay_master_record_api_sync', session.masterToken, {
           p_provider_id: prov.id,
           p_estado: 'ok',
-          p_detalle: `Auto-cron: ${extracted.length} leídos, ${awarded} sorteos premiados.`,
+          p_detalle: `Auto-cron (${targetDate}): ${extracted.length} leídos.`,
         });
       } catch (err) {
         await callSupabaseRpc('mhplay_master_record_api_sync', session.masterToken, {
@@ -2207,6 +2049,33 @@ setInterval(async () => {
           p_estado: 'error',
           p_detalle: err instanceof Error ? err.message : 'Fallo en polling automático',
         }).catch(() => {});
+      }
+    }
+
+    const reconciled = reconcileExtractedDraws(primaryResults, secondaryResults);
+    for (const item of reconciled) {
+      if (item.draw_date !== targetDate) continue;
+      const prod = autoProducts.get(item.product_code.toUpperCase());
+      if (!prod) continue;
+      if (prod.draw_times && prod.draw_times.length > 0 && !prod.draw_times.includes(item.draw_time)) {
+        continue;
+      }
+      try {
+        await callSupabaseRpc('mhplay_master_publish_or_edit_draw', session.masterToken, {
+          p_product_id: prod.id,
+          p_draw_date: item.draw_date,
+          p_draw_time: item.draw_time,
+          p_winning_number: item.winning_number,
+          p_origen: 'api',
+          p_provider_id: item.provider_id ?? dueProviders[0].id,
+          p_raw_payload: item,
+          p_skip_if_manual: true,
+          p_conciliacion_estado: item.conciliacion_estado ?? 'unico',
+          p_fuente_secundaria: item.fuente_secundaria ?? null,
+          p_numero_secundario: item.numero_secundario ?? null,
+        });
+      } catch {
+        // Skip draws already awarded or invalid for this product
       }
     }
   } catch {
@@ -2222,28 +2091,130 @@ app.post('/api/master/api-providers/fetch', async (req, res) => {
     return;
   }
 
-  // Register/refresh server-side cron session for active Master
   if (!activeCronSession || activeCronSession.masterToken !== token) {
     activeCronSession = {masterToken: token, lastRunByProvider: new Map()};
   }
 
+  const mode = String(req.body?.mode || 'single');
+  const rawDate = req.body?.target_date ? String(req.body.target_date).slice(0, 10) : '';
+  const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getCaracasTodayISO();
+
+  if (mode === 'cross_sync') {
+    type CrossSyncProviderSpec = {
+      id?: number;
+      tipo: ApiProviderType;
+      endpoint_url: string;
+      api_token?: string;
+      mapeo_productos_json?: Record<string, string>;
+    };
+
+    const reqProviders = Array.isArray(req.body?.providers)
+      ? (req.body.providers as CrossSyncProviderSpec[])
+      : [];
+
+    const primarySpecs = reqProviders.filter(
+      (p) => p.tipo !== 'tuazar' && !String(p.endpoint_url || '').toLowerCase().includes('tuazar.com')
+    );
+    const secondarySpecs = reqProviders.filter(
+      (p) => p.tipo === 'tuazar' || String(p.endpoint_url || '').toLowerCase().includes('tuazar.com')
+    );
+
+    const effPrimary: CrossSyncProviderSpec[] =
+      primarySpecs.length > 0
+        ? primarySpecs
+        : DEFAULT_DUAL_SYNC_ENDPOINTS.primary.map((d) => ({tipo: d.tipo, endpoint_url: d.url}));
+    const effSecondary: CrossSyncProviderSpec[] =
+      secondarySpecs.length > 0
+        ? secondarySpecs
+        : DEFAULT_DUAL_SYNC_ENDPOINTS.secondary.map((d) => ({tipo: d.tipo, endpoint_url: d.url}));
+
+    const primaryResults: ExtractedDrawItem[] = [];
+    const secondaryResults: ExtractedDrawItem[] = [];
+    const sourceErrors: string[] = [];
+
+    const [priSettled, secSettled] = await Promise.all([
+      Promise.allSettled(
+        effPrimary.map(async (spec) => {
+          const rows = await fetchExternalApiForProvider({
+            endpoint_url: spec.endpoint_url,
+            tipo: spec.tipo,
+            api_token: spec.api_token,
+            mapeo_productos_json: spec.mapeo_productos_json,
+            target_date: targetDate,
+          });
+          return rows.map((r) => ({...r, provider_id: spec.id ?? null}));
+        })
+      ),
+      Promise.allSettled(
+        effSecondary.map(async (spec) => {
+          const rows = await fetchExternalApiForProvider({
+            endpoint_url: spec.endpoint_url,
+            tipo: spec.tipo,
+            api_token: spec.api_token,
+            mapeo_productos_json: spec.mapeo_productos_json,
+            target_date: targetDate,
+          });
+          return rows.map((r) => ({...r, provider_id: spec.id ?? null}));
+        })
+      ),
+    ]);
+
+    priSettled.forEach((r, i) => {
+      if (r.status === 'fulfilled') primaryResults.push(...r.value);
+      else
+        sourceErrors.push(
+          `${effPrimary[i].endpoint_url}: ${r.reason instanceof Error ? r.reason.message : 'Error'}`
+        );
+    });
+    secSettled.forEach((r, i) => {
+      if (r.status === 'fulfilled') secondaryResults.push(...r.value);
+      else
+        sourceErrors.push(
+          `${effSecondary[i].endpoint_url}: ${r.reason instanceof Error ? r.reason.message : 'Error'}`
+        );
+    });
+
+    const reconciled = reconcileExtractedDraws(primaryResults, secondaryResults);
+    const coincided = reconciled.filter((r) => r.conciliacion_estado === 'coincide').length;
+    const discrepancies = reconciled.filter((r) => r.conciliacion_estado === 'discrepancia').length;
+    const singleSource = reconciled.filter((r) => r.conciliacion_estado === 'unico').length;
+
+    res.json({
+      ok: true,
+      target_date: targetDate,
+      extracted: reconciled,
+      stats: {
+        primary_count: primaryResults.length,
+        secondary_count: secondaryResults.length,
+        coincided,
+        discrepancies,
+        single_source: singleSource,
+        source_errors: sourceErrors,
+      },
+      message: `${reconciled.length} sorteos conciliados (${coincided} coinciden en ambas fuentes, ${singleSource} respaldo/única, ${discrepancies} con diferencia).`,
+    });
+    return;
+  }
+
   const endpointUrl = String(req.body?.endpoint_url || '').trim();
+  const tipo = (req.body?.tipo as ApiProviderType) || 'custom_json';
   const apiToken = req.body?.api_token ? String(req.body.api_token) : '';
   const mapping =
     req.body?.mapeo_productos_json && typeof req.body.mapeo_productos_json === 'object'
       ? (req.body.mapeo_productos_json as Record<string, string>)
       : {};
-  const targetDate = req.body?.target_date ? String(req.body.target_date).slice(0, 10) : undefined;
 
   try {
     const extracted = await fetchExternalApiForProvider({
       endpoint_url: endpointUrl,
+      tipo,
       api_token: apiToken,
       mapeo_productos_json: mapping,
       target_date: targetDate,
     });
     res.json({
       ok: true,
+      target_date: targetDate,
       extracted,
       message: `${extracted.length} resultado(s) extraído(s) del proveedor.`,
     });

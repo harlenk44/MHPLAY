@@ -232,6 +232,11 @@ namespace MHplayTaquilla
                                 addLine(wLine);
                             }
                         }
+                        string valLine = "  Vigencia: 11 sorteos desde " + FormatHelpers.FormatDrawTime12h(item.draw_time);
+                        foreach (string wLine in WrapLine(valLine, width))
+                        {
+                            addLine(wLine);
+                        }
                     }
                     else
                     {
@@ -375,6 +380,11 @@ namespace MHplayTaquilla
                             {
                                 lines.Add(wLine);
                             }
+                        }
+                        string valLine = "  Vigencia: 11 sorteos desde " + FormatHelpers.FormatDrawTime12h(item.draw_time);
+                        foreach (string wLine in WrapLine(valLine, cols))
+                        {
+                            lines.Add(wLine);
                         }
                     }
                     else

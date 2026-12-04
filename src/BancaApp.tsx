@@ -158,7 +158,12 @@ export default function BancaApp() {
         />
       )}
 
-      <ThermalReceipt ticket={ticketToPrint} settings={printerSettings} isPrintMount />
+      <ThermalReceipt
+        ticket={ticketToPrint}
+        settings={printerSettings}
+        products={products}
+        isPrintMount
+      />
     </>
   );
 }

@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -17,18 +17,22 @@ import {
   X,
 } from 'lucide-react';
 import {api} from '../lib/api';
-import {MasterPremiacionApiModule} from './MasterPremiacionApiModule';
+import {
+  MasterPremiacionApiModule,
+  type MasterAutoSyncController,
+} from './MasterPremiacionApiModule';
 import {MasterSuperbancaMaestraModule} from './MasterSuperbancaMaestraModule';
 import {MasterSuperbancasModule} from './MasterSuperbancasModule';
+import {getCaracasCurrentTime, getCaracasTodayISO} from '../shared/resultsParser';
 import {
   RBAC_PERMISSION_CATALOG,
   ROLE_LABELS,
   STANDARD_38_ANIMALITOS,
   formatDrawTime12h,
   formatMoney,
-  getLocalTodayISO,
   type HierarchyNode,
   type LotteryProduct,
+  type MasterDrawResult,
   type MasterRiskLimit,
   type MasterRiskMonitorResponse,
   type MasterRiskMonitorRow,
@@ -64,7 +68,7 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // 1. Monitor Global de Riesgo
-  const [monitorDate, setMonitorDate] = useState<string>(getLocalTodayISO());
+  const [monitorDate, setMonitorDate] = useState<string>(getCaracasTodayISO());
   const [monitorProductId, setMonitorProductId] = useState<string>('0');
   const [monitorDrawTime, setMonitorDrawTime] = useState<string>('');
   const [monitorData, setMonitorData] = useState<MasterRiskMonitorResponse | null>(null);
@@ -84,6 +88,249 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
   const [rbacRows, setRbacRows] = useState<RbacPermissionRow[]>([]);
   const [rbacSavingKey, setRbacSavingKey] = useState<string | null>(null);
   const [rbacError, setRbacError] = useState<string | null>(null);
+
+  // 4. Motor Automático Dual de Resultados (Lotería de Hoy ↔ TuAzar)
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('mhplay_master_autosync_enabled');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [autoSyncIntervalMin, setAutoSyncIntervalMin] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('mhplay_master_autosync_interval_min') || '2');
+      return [1, 2, 5, 10].includes(saved) ? saved : 2;
+    } catch {
+      return 2;
+    }
+  });
+  const [syncTargetDate, setSyncTargetDate] = useState<string>(getCaracasTodayISO());
+  const [autoSyncRunning, setAutoSyncRunning] = useState(false);
+  const [autoSyncLastRunAt, setAutoSyncLastRunAt] = useState<string | null>(null);
+  const [autoSyncLastSummary, setAutoSyncLastSummary] = useState<string | null>(null);
+  const [autoSyncLastError, setAutoSyncLastError] = useState<string | null>(null);
+  const [autoSyncRefreshToken, setAutoSyncRefreshToken] = useState(0);
+  const crossSyncInFlightRef = useRef(false);
+
+  const updateAutoSyncEnabled = useCallback((val: boolean) => {
+    setAutoSyncEnabled(val);
+    try {
+      window.localStorage.setItem('mhplay_master_autosync_enabled', val ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const updateAutoSyncIntervalMin = useCallback((mins: number) => {
+    const clean = [1, 2, 5, 10].includes(mins) ? mins : 2;
+    setAutoSyncIntervalMin(clean);
+    try {
+      window.localStorage.setItem('mhplay_master_autosync_interval_min', String(clean));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const runCrossSyncNow = useCallback(
+    async (overrideDate?: string) => {
+      if (crossSyncInFlightRef.current) return;
+      crossSyncInFlightRef.current = true;
+      setAutoSyncRunning(true);
+      setAutoSyncLastError(null);
+
+      const caracasToday = getCaracasTodayISO();
+      const targetDate = overrideDate || syncTargetDate || caracasToday;
+      const caracasCurrentTime = getCaracasCurrentTime();
+      const timestamp = new Date().toLocaleTimeString('es-VE', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      try {
+        const provRes = await api.masterGetApiProviders();
+        const activeProviders = (provRes.providers || []).filter((p) => p.activo);
+        if (activeProviders.length === 0) {
+          setAutoSyncLastError(
+            'No hay proveedores activos configurados (activa Lotería de Hoy o TuAzar).'
+          );
+          setAutoSyncLastRunAt(timestamp);
+          return;
+        }
+
+        const [fetchRes, existingRes] = await Promise.all([
+          api.masterFetchExternalResults({
+            mode: 'cross_sync',
+            target_date: targetDate,
+            providers: activeProviders.map((p) => ({
+              id: p.id,
+              tipo: p.tipo,
+              endpoint_url: p.endpoint_url,
+              api_token: p.api_token || undefined,
+              mapeo_productos_json: p.mapeo_productos_json || {},
+            })),
+          }),
+          api.masterGetSorteoResults({date: targetDate}),
+        ]);
+
+        const existingByKey = new Map<string, MasterDrawResult>();
+        for (const r of existingRes.results || []) {
+          existingByKey.set(`${r.product_code.toUpperCase()}|${r.draw_date}|${r.draw_time}`, r);
+        }
+
+        const productsByCode = new Map<string, LotteryProduct>();
+        for (const pr of products) {
+          if (pr.active === 1) {
+            productsByCode.set(pr.code.toUpperCase(), pr);
+          }
+        }
+
+        let publishedCount = 0;
+        let updatedConciliationCount = 0;
+        let skippedManual = 0;
+        let skippedAutoApiOff = 0;
+
+        for (const item of fetchRes.extracted) {
+          if (item.draw_date !== targetDate) continue;
+          if (targetDate === caracasToday && item.draw_time > caracasCurrentTime) continue;
+
+          const prod = productsByCode.get(item.product_code.toUpperCase());
+          if (!prod) continue;
+          if (prod.draw_times && prod.draw_times.length > 0 && !prod.draw_times.includes(item.draw_time)) {
+            continue;
+          }
+          if (!prod.auto_premiar_api) {
+            skippedAutoApiOff += 1;
+            continue;
+          }
+
+          const key = `${prod.code.toUpperCase()}|${item.draw_date}|${item.draw_time}`;
+          const existing = existingByKey.get(key);
+          if (existing) {
+            if (existing.origen === 'manual') {
+              skippedManual += 1;
+              continue;
+            }
+            const sameWinner = existing.winning_number === item.winning_number;
+            const sameConc =
+              (existing.conciliacion_estado || 'unico') === item.conciliacion_estado &&
+              (existing.numero_secundario || null) === (item.numero_secundario || null);
+            if (sameWinner && sameConc) {
+              continue;
+            }
+          }
+
+          const pubRes = await api.masterPublishOrEditDraw({
+            product_id: prod.id,
+            draw_date: item.draw_date,
+            draw_time: item.draw_time,
+            winning_number: item.winning_number,
+            origen: 'api',
+            provider_id: item.provider_id ?? activeProviders[0].id,
+            raw_payload: item,
+            skip_if_manual: true,
+            conciliacion_estado: item.conciliacion_estado,
+            fuente_secundaria: item.fuente_secundaria ?? null,
+            numero_secundario: item.numero_secundario ?? null,
+          });
+
+          if (pubRes.skipped_manual) {
+            skippedManual += 1;
+          } else {
+            existingByKey.set(key, pubRes.result);
+            if (existing) updatedConciliationCount += 1;
+            else publishedCount += 1;
+          }
+        }
+
+        const stats = fetchRes.stats;
+        const summary = [
+          `Fecha ${targetDate}`,
+          `Detectados: ${fetchRes.extracted.length}`,
+          stats ? `Coinciden 2 fuentes: ${stats.coincided}` : null,
+          stats && stats.discrepancies > 0 ? `Discrepancias: ${stats.discrepancies}` : null,
+          `Nuevos premiados: ${publishedCount}`,
+          updatedConciliationCount > 0 ? `Conciliación actualizada: ${updatedConciliationCount}` : null,
+          skippedManual > 0 ? `Manuales protegidos: ${skippedManual}` : null,
+          skippedAutoApiOff > 0 ? `Auto-API OFF: ${skippedAutoApiOff}` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+
+        await Promise.all(
+          activeProviders.map((prov) =>
+            api
+              .masterRecordApiSync({
+                provider_id: prov.id,
+                estado: 'ok',
+                detalle: summary,
+              })
+              .catch(() => {})
+          )
+        );
+
+        setAutoSyncLastSummary(summary);
+        setAutoSyncLastRunAt(timestamp);
+        setAutoSyncRefreshToken((t) => t + 1);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error durante la sincronización cruzada.';
+        setAutoSyncLastError(msg);
+        setAutoSyncLastRunAt(timestamp);
+      } finally {
+        crossSyncInFlightRef.current = false;
+        setAutoSyncRunning(false);
+      }
+    },
+    [products, syncTargetDate]
+  );
+
+  useEffect(() => {
+    if (!autoSyncEnabled || products.length === 0) return;
+    const initialTimer = window.setTimeout(() => {
+      runCrossSyncNow().catch(() => {});
+    }, 2500);
+    const intervalTimer = window.setInterval(() => {
+      runCrossSyncNow().catch(() => {});
+    }, Math.max(1, autoSyncIntervalMin) * 60_000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalTimer);
+    };
+  }, [autoSyncEnabled, autoSyncIntervalMin, products.length, runCrossSyncNow]);
+
+  const autoSyncController: MasterAutoSyncController = useMemo(
+    () => ({
+      status: {
+        enabled: autoSyncEnabled,
+        intervalMin: autoSyncIntervalMin,
+        targetDate: syncTargetDate,
+        running: autoSyncRunning,
+        lastRunAt: autoSyncLastRunAt,
+        lastSummary: autoSyncLastSummary,
+        lastError: autoSyncLastError,
+      },
+      setEnabled: updateAutoSyncEnabled,
+      setIntervalMin: updateAutoSyncIntervalMin,
+      setTargetDate: setSyncTargetDate,
+      runCrossSyncNow,
+      refreshToken: autoSyncRefreshToken,
+    }),
+    [
+      autoSyncEnabled,
+      autoSyncIntervalMin,
+      syncTargetDate,
+      autoSyncRunning,
+      autoSyncLastRunAt,
+      autoSyncLastSummary,
+      autoSyncLastError,
+      updateAutoSyncEnabled,
+      updateAutoSyncIntervalMin,
+      runCrossSyncNow,
+      autoSyncRefreshToken,
+    ]
+  );
 
   const loadMonitor = useCallback(async () => {
     setMonitorLoading(true);
@@ -833,6 +1080,7 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
             <MasterPremiacionApiModule
               products={products}
               onRefreshWorkspace={onRefreshWorkspace}
+              autoSyncController={autoSyncController}
             />
           )}
 

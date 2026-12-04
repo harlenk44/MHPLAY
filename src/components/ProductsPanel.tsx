@@ -34,11 +34,11 @@ const HOURS_ON_THE_HOUR = DEFAULT_DRAW_HOURS_ON_HOUR.join(', ');
 const EVAL_MODE_LABELS: Record<GameEvaluationMode, string> = {
   exacto: 'Acierto exacto por sorteo',
   terminal_2d: 'Últimos 2 dígitos (Terminal)',
-  conjunto_sorteos_dia: 'Multi-sorteo en el día (Tripleta)',
+  conjunto_sorteos_dia: 'Multi-sorteo · 11 sorteos consecutivos (Tripleta)',
 };
 
 const FORMAT_LABELS: Record<GameNumberFormat, string> = {
-  animalito_2d: 'Animalitos (0, 00, 01–75)',
+  animalito_2d: 'Animalitos (0, 00, 01–99 y Comodines)',
   triple_3d: 'Triples (000–999)',
   dos_digitos: 'Dos dígitos (00–99)',
   libre: 'Texto / libre',
@@ -491,14 +491,14 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
           ))}
         </div>
 
-        {(migrationNeeded || tripletaCount === 0) && (
+        {(migrationNeeded || tripletaCount === 0 || products.length < 15) && (
           <a
-            href="/supabase/013_mhplay_tripletas_dynamic_products.sql"
-            download="013_mhplay_tripletas_dynamic_products.sql"
+            href="/supabase/016_mhplay_full_catalog_sync_retention.sql"
+            download="016_mhplay_full_catalog_sync_retention.sql"
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
           >
             <Download className="h-3.5 w-3.5" />
-            Descargar SQL Tripletas y Productos (013)
+            Descargar SQL Catálogo Completo y Retención 15+ días (016)
           </a>
         )}
       </div>
@@ -510,8 +510,6 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
               <th className="px-4 py-3.5">Producto</th>
               <th className="px-4 py-3.5">Tipo de Juego / Regla</th>
               <th className="px-4 py-3.5 text-right">Premiación</th>
-              <th className="px-4 py-3.5 text-right">Comisión / Cupo Base</th>
-              <th className="px-4 py-3.5 text-right">Límites ({products[0]?.currency || 'Bs.'})</th>
               <th className="px-4 py-3.5">Sorteos</th>
               <th className="px-4 py-3.5">Estado</th>
               {canManage && <th className="px-4 py-3.5 text-right">Acciones</th>}
@@ -520,7 +518,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
           <tbody className="divide-y divide-white/[0.08]">
             {visibleProducts.length === 0 ? (
               <tr>
-                <td colSpan={canManage ? 8 : 7} className="px-4 py-10 text-center text-xs text-slate-400">
+                <td colSpan={canManage ? 6 : 5} className="px-4 py-10 text-center text-xs text-slate-400">
                   No hay productos registrados en esta categoría. Puedes crear uno desde &quot;Agregar Producto / Lotería&quot;.
                 </td>
               </tr>
@@ -569,15 +567,6 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
                     </td>
                     <td className="px-4 py-3.5 text-right font-mono text-sm font-semibold text-emerald-300 tabular-nums">
                       {product.payout_multiplier}x
-                    </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-300 tabular-nums">
-                      <div>{(product.comision_base_pct ?? 15).toFixed(1)}%</div>
-                      <div className="text-[11px] text-slate-400">
-                        Cupo {(product.cupo_base_max ?? product.max_bet).toLocaleString('es-VE')}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-300 tabular-nums">
-                      {product.min_bet.toFixed(0)} – {product.max_bet.toLocaleString('es-VE')}
                     </td>
                     <td className="max-w-xs px-4 py-3.5 text-xs text-slate-300">
                       <div className="truncate font-mono tabular-nums">
@@ -713,7 +702,10 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
                     className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
                   >
                     <option value="standard_38">Animalitos Estándar (0, 00, 01–36)</option>
+                    <option value="mega_40">Animalitos Mega 40 (0, 00, 01–40)</option>
                     <option value="extended_77">Animalitos Extendido (0, 00, 01–75)</option>
+                    <option value="centena_100">Animalitos Centena (0, 00, 01–99)</option>
+                    <option value="selva_103">Selva Plus (0–99 + Comodines A/B)</option>
                     <option value="triple_1000">Triples (000–999)</option>
                     <option value="terminal_100">Terminales (00–99)</option>
                     <option value="custom">Lista Personalizada</option>

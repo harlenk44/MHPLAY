@@ -3,11 +3,13 @@ import type {
   AnimalitoEntry,
   ApiProvider,
   ApiProviderType,
+  ConciliacionEstado,
   CorporateBulkResponse,
   CorporateConfigRowPayload,
   CuposStatusResponse,
   DrawResult,
   EffectivePermissions,
+  ExtractedDrawItem,
   GameEvaluationMode,
   GameNumberFormat,
   GameTypeDefinition,
@@ -421,10 +423,12 @@ export const api = {
   voidTicket: (id: number, reason: string) =>
     rpc<{ticket: Ticket}>('mhplay_void_ticket', {p_ticket_id: id, p_reason: reason}),
 
-  getDraws: (params?: {date?: string; product_id?: number}) =>
+  getDraws: (params?: {date?: string; product_id?: number; from?: string; to?: string}) =>
     rpc<{draws: DrawResult[]}>('mhplay_get_draws', {
       p_date: params?.date || '',
       p_product_id: params?.product_id || 0,
+      p_from: params?.from || '',
+      p_to: params?.to || '',
     }),
 
   publishDraw: (payload: {
@@ -496,10 +500,12 @@ export const api = {
     }),
 
   // ---- Módulo Máster 1: Premiación Manual/Edición y APIs Automáticas ----
-  masterGetSorteoResults: (params?: {date?: string; product_id?: number}) =>
+  masterGetSorteoResults: (params?: {date?: string; product_id?: number; from?: string; to?: string}) =>
     rpc<{results: MasterDrawResult[]}>('mhplay_master_get_sorteo_results', {
       p_date: params?.date || '',
       p_product_id: params?.product_id || 0,
+      p_from: params?.from || '',
+      p_to: params?.to || '',
     }),
 
   masterPublishOrEditDraw: (payload: {
@@ -510,16 +516,27 @@ export const api = {
     origen?: 'manual' | 'api';
     provider_id?: number | null;
     raw_payload?: unknown;
+    skip_if_manual?: boolean;
+    conciliacion_estado?: ConciliacionEstado;
+    fuente_secundaria?: string | null;
+    numero_secundario?: string | null;
   }) =>
-    rpc<{edited: boolean; result: MasterDrawResult}>('mhplay_master_publish_or_edit_draw', {
-      p_product_id: payload.product_id,
-      p_draw_date: payload.draw_date,
-      p_draw_time: payload.draw_time,
-      p_winning_number: payload.winning_number,
-      p_origen: payload.origen ?? 'manual',
-      p_provider_id: payload.provider_id ?? null,
-      p_raw_payload: payload.raw_payload ?? null,
-    }),
+    rpc<{edited: boolean; skipped_manual?: boolean; result: MasterDrawResult}>(
+      'mhplay_master_publish_or_edit_draw',
+      {
+        p_product_id: payload.product_id,
+        p_draw_date: payload.draw_date,
+        p_draw_time: payload.draw_time,
+        p_winning_number: payload.winning_number,
+        p_origen: payload.origen ?? 'manual',
+        p_provider_id: payload.provider_id ?? null,
+        p_raw_payload: payload.raw_payload ?? null,
+        p_skip_if_manual: payload.skip_if_manual ?? false,
+        p_conciliacion_estado: payload.conciliacion_estado ?? null,
+        p_fuente_secundaria: payload.fuente_secundaria ?? null,
+        p_numero_secundario: payload.numero_secundario ?? null,
+      }
+    ),
 
   masterToggleProductAutoApi: (productId: number, enabled: boolean) =>
     rpc<{ok: boolean; product_id: number; auto_premiar_api: boolean}>(
@@ -565,22 +582,32 @@ export const api = {
     }),
 
   masterFetchExternalResults: async (payload: {
-    provider_id: number;
-    tipo: ApiProviderType;
-    endpoint_url: string;
+    mode?: 'single' | 'cross_sync';
+    provider_id?: number;
+    tipo?: ApiProviderType;
+    endpoint_url?: string;
     api_token?: string;
-    mapeo_productos_json: Record<string, string>;
+    mapeo_productos_json?: Record<string, string>;
+    providers?: Array<{
+      id?: number;
+      tipo: ApiProviderType;
+      endpoint_url: string;
+      api_token?: string;
+      mapeo_productos_json?: Record<string, string>;
+    }>;
     target_date?: string;
   }): Promise<{
     ok: boolean;
-    extracted: {
-      external_key: string;
-      product_code: string;
-      draw_date: string;
-      draw_time: string;
-      winning_number: string;
-      raw_snippet?: string;
-    }[];
+    target_date?: string;
+    extracted: ExtractedDrawItem[];
+    stats?: {
+      primary_count: number;
+      secondary_count: number;
+      coincided: number;
+      discrepancies: number;
+      single_source: number;
+      source_errors: string[];
+    };
     message?: string;
   }> => {
     const token = getAuthToken();

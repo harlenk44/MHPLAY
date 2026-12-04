@@ -1,7 +1,10 @@
 import React from 'react';
 import {
   STATUS_LABELS,
+  TRIPLETA_DRAW_WINDOW,
   formatDrawTime12h,
+  getTripletaDrawWindow,
+  type LotteryProduct,
   type PrinterSettings,
   type Ticket,
 } from '../shared/animalitos';
@@ -9,6 +12,7 @@ import {
 interface ThermalReceiptProps {
   ticket: Ticket | null;
   settings: PrinterSettings;
+  products?: LotteryProduct[];
   isPrintMount?: boolean;
 }
 
@@ -44,6 +48,7 @@ const ReceiptBarcode: React.FC<{code: string}> = ({code}) => {
 export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
   ticket,
   settings,
+  products,
   isPrintMount = false,
 }) => {
   if (!ticket) return null;
@@ -130,6 +135,18 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
                   item.game_type_code === 'TRIPLETAS'
                     ? 'TRIPLETA'
                     : item.game_type_code || '';
+                const prod = products?.find((p) => p.id === item.product_id);
+                const refProd = prod?.producto_referencia_id
+                  ? products?.find((p) => p.id === prod.producto_referencia_id) || prod
+                  : prod;
+                const winInfo = isMulti
+                  ? getTripletaDrawWindow(
+                      refProd?.draw_times,
+                      item.draw_date,
+                      item.draw_time,
+                      TRIPLETA_DRAW_WINDOW
+                    )
+                  : null;
                 return (
                   <div key={item.id} className="text-[11px]">
                     <div className="flex justify-between gap-2">
@@ -146,9 +163,17 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
                       </span>
                     </div>
                     {isMulti && (
-                      <div className="pl-1 text-[9px] leading-tight text-slate-700 break-words">
-                        {item.animal_name} ({item.payout_multiplier}x)
-                      </div>
+                      <>
+                        <div className="pl-1 text-[9px] leading-tight text-slate-700 break-words">
+                          {item.animal_name} ({item.payout_multiplier}x)
+                        </div>
+                        <div className="pl-1 text-[9px] font-semibold leading-tight text-slate-800 break-words">
+                          Vigencia:{' '}
+                          {winInfo
+                            ? winInfo.summaryText
+                            : `11 sorteos desde ${formatDrawTime12h(item.draw_time)}`}
+                        </div>
+                      </>
                     )}
                   </div>
                 );

@@ -2175,20 +2175,16 @@ namespace MHplayTaquilla
                     {
                         string firstTime = selComboDraws[0].DrawTime;
                         string dateIso = _dtpPosDate.Value.ToString("yyyy-MM-dd");
-                        var closedSet = new HashSet<string>();
-                        foreach (DrawResult d in _todayDraws)
+                        string winSummary = FormatHelpers.GetTripletaWindowSummary(
+                            refProd.draw_times,
+                            dateIso,
+                            firstTime,
+                            FormatHelpers.TripletaDrawWindow
+                        );
+                        if (!string.IsNullOrEmpty(winSummary))
                         {
-                            if (d.draw_date == dateIso) closedSet.Add(d.product_id + "__" + d.draw_time);
+                            stats += " · Vig: " + winSummary;
                         }
-                        int remCount = 0;
-                        foreach (string t in refProd.draw_times)
-                        {
-                            if (string.CompareOrdinal(t, firstTime) >= 0 && !closedSet.Contains(refProd.id + "__" + t))
-                            {
-                                remCount++;
-                            }
-                        }
-                        stats += " · " + remCount + " sort.";
                     }
                 }
                 _lblComboStats.Text = stats;

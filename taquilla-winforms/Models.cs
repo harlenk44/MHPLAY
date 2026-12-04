@@ -30,6 +30,7 @@ namespace MHplayTaquilla
     {
         public string number { get; set; }
         public string name { get; set; }
+        public double? multiplier { get; set; }
     }
 
     public class LotteryProduct
@@ -304,6 +305,8 @@ namespace MHplayTaquilla
             return curr + " " + amount.ToString("N2", EsCulture);
         }
 
+        public const int TripletaDrawWindow = 11;
+
         public static string FormatDrawTime12h(string time24)
         {
             if (string.IsNullOrWhiteSpace(time24)) return "";
@@ -314,6 +317,59 @@ namespace MHplayTaquilla
             string suffix = h >= 12 ? "PM" : "AM";
             int h12 = h % 12 == 0 ? 12 : h % 12;
             return string.Format("{0}:{1} {2}", h12, parts[1], suffix);
+        }
+
+        public static string GetTripletaWindowSummary(List<string> drawTimes, string startDateIso, string startTime, int count)
+        {
+            if (drawTimes == null || drawTimes.Count == 0 || string.IsNullOrWhiteSpace(startTime))
+                return "";
+
+            var unique = new List<string>();
+            foreach (string raw in drawTimes)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                string t = raw.Trim();
+                if (!unique.Contains(t)) unique.Add(t);
+            }
+            if (unique.Count == 0) return "";
+            unique.Sort(StringComparer.Ordinal);
+
+            int limit = count < 1 ? 1 : count;
+            int startIdx = -1;
+            for (int i = 0; i < unique.Count; i++)
+            {
+                if (string.CompareOrdinal(unique[i], startTime.Trim()) >= 0)
+                {
+                    startIdx = i;
+                    break;
+                }
+            }
+            int startDayOffset = 0;
+            if (startIdx < 0)
+            {
+                startIdx = 0;
+                startDayOffset = 1;
+            }
+
+            int endAbs = startIdx + limit - 1;
+            int endDayOffset = startDayOffset + (endAbs / unique.Count);
+            string endTime = unique[endAbs % unique.Count];
+            int extraDays = endDayOffset - startDayOffset;
+
+            string startLabel = FormatDrawTime12h(unique[startIdx]);
+            string endLabel = FormatDrawTime12h(endTime);
+
+            if (extraDays > 0)
+            {
+                DateTime parsedDate;
+                string endDateShort = "+1 dia";
+                if (DateTime.TryParseExact(startDateIso ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out parsedDate))
+                {
+                    endDateShort = parsedDate.AddDays(endDayOffset).ToString("dd/MM");
+                }
+                return limit + " sort. (" + startLabel + " -> " + endLabel + " del " + endDateShort + ")";
+            }
+            return limit + " sort. (" + startLabel + " -> " + endLabel + ")";
         }
 
         public static bool IsTripleSet(string animalSet)

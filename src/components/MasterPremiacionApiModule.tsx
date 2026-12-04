@@ -1,9 +1,12 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
+  AlertTriangle,
   Bot,
+  CheckCheck,
   CheckCircle2,
   Edit3,
   Globe,
+  Pause,
   Play,
   Plus,
   Power,
@@ -13,20 +16,42 @@ import {
   X,
 } from 'lucide-react';
 import {api} from '../lib/api';
+import {getCaracasCurrentTime, getCaracasTodayISO} from '../shared/resultsParser';
 import {
   formatDrawTime12h,
   formatMoney,
-  getLocalTodayISO,
+  isTerminalProduct,
   isTripleProduct,
   type ApiProvider,
   type ApiProviderType,
+  type ConciliacionEstado,
   type LotteryProduct,
   type MasterDrawResult,
 } from '../shared/animalitos';
 
+export interface MasterAutoSyncStatus {
+  enabled: boolean;
+  intervalMin: number;
+  targetDate: string;
+  running: boolean;
+  lastRunAt: string | null;
+  lastSummary: string | null;
+  lastError: string | null;
+}
+
+export interface MasterAutoSyncController {
+  status: MasterAutoSyncStatus;
+  setEnabled: (val: boolean) => void;
+  setIntervalMin: (mins: number) => void;
+  setTargetDate: (dateIso: string) => void;
+  runCrossSyncNow: (overrideDate?: string) => Promise<void>;
+  refreshToken: number;
+}
+
 interface MasterPremiacionApiModuleProps {
   products: LotteryProduct[];
   onRefreshWorkspace: () => Promise<void>;
+  autoSyncController: MasterAutoSyncController;
 }
 
 const PROVIDER_TYPE_LABELS: Record<ApiProviderType, string> = {
@@ -35,6 +60,20 @@ const PROVIDER_TYPE_LABELS: Record<ApiProviderType, string> = {
   custom_json: 'JSON Personalizado',
   scraping: 'Scraping HTML',
 };
+
+const CONCILIACION_TEXT: Record<ConciliacionEstado, {label: string; cls: string}> = {
+  coincide: {label: 'Coincide 2 fuentes', cls: 'text-emerald-300'},
+  discrepancia: {label: 'Discrepancia entre fuentes', cls: 'text-amber-300'},
+  unico: {label: 'Fuente única', cls: 'text-sky-300'},
+  manual: {label: 'Manual root@', cls: 'text-slate-300'},
+};
+
+function offsetCaracasDateISO(daysBack: number): string {
+  const today = getCaracasTodayISO();
+  const [y, m, d] = today.split('-').map((n) => Number.parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, m - 1, d - daysBack));
+  return dt.toISOString().slice(0, 10);
+}
 
 function parseMappingText(raw: string): Record<string, string> {
   const trimmed = raw.trim();
@@ -77,15 +116,17 @@ function formatMappingText(mapObj: Record<string, string> | undefined): string {
 export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps> = ({
   products,
   onRefreshWorkspace,
+  autoSyncController,
 }) => {
   // ---- Subsección 1: Premiación Manual / Edición ----
   const [results, setResults] = useState<MasterDrawResult[]>([]);
-  const [resultsDateFilter, setResultsDateFilter] = useState<string>(getLocalTodayISO());
+  const [resultsFromDate, setResultsFromDate] = useState<string>(getCaracasTodayISO());
+  const [resultsToDate, setResultsToDate] = useState<string>(getCaracasTodayISO());
   const [resultsProdFilter, setResultsProdFilter] = useState<number>(0);
   const [loadingResults, setLoadingResults] = useState(false);
 
   const [drawProductId, setDrawProductId] = useState<number>(0);
-  const [drawDate, setDrawDate] = useState<string>(getLocalTodayISO());
+  const [drawDate, setDrawDate] = useState<string>(getCaracasTodayISO());
   const [drawTime, setDrawTime] = useState<string>('');
   const [winningNumber, setWinningNumber] = useState<string>('');
   const [editingResultId, setEditingResultId] = useState<number | null>(null);
@@ -116,7 +157,7 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
       const first = products[0];
       setDrawProductId(first.id);
       setDrawTime(first.draw_times[0] || '');
-      if (!isTripleProduct(first) && first.animals.length > 0) {
+      if (!isTripleProduct(first) && !isTerminalProduct(first) && first.animals.length > 0) {
         setWinningNumber(first.animals[0].number);
       }
     }
@@ -131,7 +172,8 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
     setLoadingResults(true);
     try {
       const res = await api.masterGetSorteoResults({
-        date: resultsDateFilter,
+        from: resultsFromDate,
+        to: resultsToDate,
         product_id: resultsProdFilter,
       });
       setResults(res.results || []);
@@ -143,7 +185,7 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
     } finally {
       setLoadingResults(false);
     }
-  }, [resultsDateFilter, resultsProdFilter]);
+  }, [resultsFromDate, resultsToDate, resultsProdFilter]);
 
   const loadProviders = useCallback(async () => {
     setLoadingProviders(true);
@@ -162,18 +204,23 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
 
   useEffect(() => {
     loadResults();
-  }, [loadResults]);
+  }, [loadResults, autoSyncController.refreshToken]);
 
   useEffect(() => {
     loadProviders();
-  }, [loadProviders]);
+  }, [loadProviders, autoSyncController.refreshToken]);
+
+  const applyResultsPreset = (daysBack: number) => {
+    setResultsFromDate(offsetCaracasDateISO(daysBack));
+    setResultsToDate(getCaracasTodayISO());
+  };
 
   const handleSelectDrawProduct = (pid: number) => {
     setDrawProductId(pid);
     const prod = products.find((p) => p.id === pid);
     if (prod) {
       setDrawTime(prod.draw_times[0] || '');
-      if (isTripleProduct(prod)) {
+      if (isTripleProduct(prod) || isTerminalProduct(prod)) {
         setWinningNumber('');
       } else {
         setWinningNumber(prod.animals[0]?.number || '0');
@@ -210,6 +257,7 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
         draw_time: drawTime,
         winning_number: winningNumber.trim(),
         origen: 'manual',
+        conciliacion_estado: 'manual',
       });
       setDrawMsg({
         type: 'ok',
@@ -369,37 +417,60 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
   const handleSyncProviderNow = async (p: ApiProvider) => {
     setSyncingProvId(p.id);
     setProvMsg(null);
+    const caracasToday = getCaracasTodayISO();
+    const targetDate = autoSyncController.status.targetDate || caracasToday;
+    const caracasCurrentTime = getCaracasCurrentTime();
     try {
-      const fetchRes = await api.masterFetchExternalResults({
-        provider_id: p.id,
-        tipo: p.tipo,
-        endpoint_url: p.endpoint_url,
-        api_token: p.api_token || undefined,
-        mapeo_productos_json: p.mapeo_productos_json || {},
-        target_date: getLocalTodayISO(),
-      });
+      const [fetchRes, existingRes] = await Promise.all([
+        api.masterFetchExternalResults({
+          mode: 'single',
+          provider_id: p.id,
+          tipo: p.tipo,
+          endpoint_url: p.endpoint_url,
+          api_token: p.api_token || undefined,
+          mapeo_productos_json: p.mapeo_productos_json || {},
+          target_date: targetDate,
+        }),
+        api.masterGetSorteoResults({date: targetDate}),
+      ]);
 
-      const existingKeys = new Set(
-        results.map((r) => `${r.product_code.toUpperCase()}|${r.draw_date}|${r.draw_time}`)
-      );
+      const existingByKey = new Map<string, MasterDrawResult>();
+      for (const r of existingRes.results || []) {
+        existingByKey.set(`${r.product_code.toUpperCase()}|${r.draw_date}|${r.draw_time}`, r);
+      }
 
       let awardedCount = 0;
       let skippedInactive = 0;
+      let skippedManual = 0;
 
       for (const item of fetchRes.extracted) {
+        if (item.draw_date !== targetDate) continue;
+        if (targetDate === caracasToday && item.draw_time > caracasCurrentTime) continue;
+
         const prod = products.find(
           (pr) => pr.code.toUpperCase() === item.product_code.toUpperCase() && pr.active === 1
         );
         if (!prod) continue;
+        if (prod.draw_times && prod.draw_times.length > 0 && !prod.draw_times.includes(item.draw_time)) {
+          continue;
+        }
         if (!prod.auto_premiar_api) {
           skippedInactive += 1;
           continue;
         }
-        if (!prod.draw_times.includes(item.draw_time)) continue;
         const key = `${prod.code.toUpperCase()}|${item.draw_date}|${item.draw_time}`;
-        if (existingKeys.has(key)) continue;
+        const existing = existingByKey.get(key);
+        if (existing) {
+          if (existing.origen === 'manual') {
+            skippedManual += 1;
+            continue;
+          }
+          if (existing.winning_number === item.winning_number) {
+            continue;
+          }
+        }
 
-        await api.masterPublishOrEditDraw({
+        const pubRes = await api.masterPublishOrEditDraw({
           product_id: prod.id,
           draw_date: item.draw_date,
           draw_time: item.draw_time,
@@ -407,14 +478,20 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
           origen: 'api',
           provider_id: p.id,
           raw_payload: item,
+          skip_if_manual: true,
+          conciliacion_estado: 'unico',
         });
-        existingKeys.add(key);
-        awardedCount += 1;
+        if (!pubRes.skipped_manual) {
+          existingByKey.set(key, pubRes.result);
+          awardedCount += 1;
+        } else {
+          skippedManual += 1;
+        }
       }
 
-      const detailMsg = `Detectados: ${fetchRes.extracted.length} · Premiados en red: ${awardedCount}${
-        skippedInactive > 0 ? ` · Omitidos (Auto-API apagado): ${skippedInactive}` : ''
-      }`;
+      const detailMsg = `Fecha ${targetDate} · Detectados: ${fetchRes.extracted.length} · Premiados: ${awardedCount}${
+        skippedInactive > 0 ? ` · Auto-API OFF: ${skippedInactive}` : ''
+      }${skippedManual > 0 ? ` · Manuales protegidos: ${skippedManual}` : ''}`;
 
       await api.masterRecordApiSync({
         provider_id: p.id,
@@ -439,8 +516,122 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
     }
   };
 
+  const syncStatus = autoSyncController.status;
+  const todayIso = getCaracasTodayISO();
+
   return (
     <div className="space-y-6">
+      {/* SUBSECCIÓN 0: MOTOR AUTOMÁTICO DUAL (LOTERÍA DE HOY ↔ TUAZAR) */}
+      <div className="glass-surface space-y-4 rounded-xl border border-emerald-400/25 bg-[#0e1923]/90 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-2xl">
+            <h2 className="flex items-center gap-2 font-display text-base font-bold text-white">
+              <Bot className="h-4 w-4 text-emerald-400" />
+              Motor Automático de Resultados (Lotería de Hoy ↔ TuAzar)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-300">
+              Consulta y cruza ambas fuentes oficiales automáticamente para todos los productos con Auto-API activo. Si editas un sorteo manualmente desde root@, el motor respeta tu corrección y nunca la sobrescribe.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => autoSyncController.setEnabled(!syncStatus.enabled)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                syncStatus.enabled
+                  ? 'border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                  : 'border-emerald-400/35 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+              }`}
+            >
+              {syncStatus.enabled ? (
+                <>
+                  <Pause className="h-3.5 w-3.5" />
+                  Pausar Auto-Sync ({syncStatus.intervalMin} min)
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5" />
+                  Activar Auto-Sync
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={syncStatus.running}
+              onClick={() => autoSyncController.runCrossSyncNow()}
+              className="btn-emerald inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncStatus.running ? 'animate-spin' : ''}`} />
+              {syncStatus.running ? 'Sincronizando Fuentes...' : 'Sincronizar y Cruzar Ahora'}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <label className="inline-flex items-center gap-2 text-slate-300">
+              <span>Frecuencia:</span>
+              <select
+                value={syncStatus.intervalMin}
+                onChange={(e) => autoSyncController.setIntervalMin(Number(e.target.value) || 2)}
+                className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
+              >
+                <option value={1}>Cada 1 min</option>
+                <option value={2}>Cada 2 min</option>
+                <option value={5}>Cada 5 min</option>
+                <option value={10}>Cada 10 min</option>
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-slate-300">
+              <span>Fecha objetivo (Backfill / Hoy):</span>
+              <input
+                type="date"
+                max={todayIso}
+                value={syncStatus.targetDate}
+                onChange={(e) => autoSyncController.setTargetDate(e.target.value || todayIso)}
+                className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
+              />
+            </label>
+
+            {syncStatus.targetDate !== todayIso && (
+              <button
+                type="button"
+                onClick={() => autoSyncController.setTargetDate(todayIso)}
+                className="rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.12] whitespace-nowrap shrink-0"
+              >
+                Volver a Hoy
+              </button>
+            )}
+          </div>
+
+          <div className="text-[11px] text-slate-400">
+            {syncStatus.lastRunAt ? (
+              <span>
+                Última ejecución:{' '}
+                <span className="font-mono text-slate-200">{syncStatus.lastRunAt}</span>
+              </span>
+            ) : (
+              <span>Auto-Sync listo en sesión Máster</span>
+            )}
+          </div>
+        </div>
+
+        {(syncStatus.lastSummary || syncStatus.lastError) && (
+          <div
+            className={`rounded-lg border px-3.5 py-2 text-xs font-medium ${
+              syncStatus.lastError
+                ? 'border-rose-500/35 bg-rose-500/15 text-rose-200'
+                : 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200'
+            }`}
+          >
+            {syncStatus.lastError || syncStatus.lastSummary}
+          </div>
+        )}
+      </div>
+
       {/* SUBSECCIÓN 1: GESTIÓN MANUAL Y EDICIÓN DE PREMIADOS */}
       <form
         onSubmit={handlePublishOrEditDraw}
@@ -518,27 +709,52 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
             <label className="block text-xs font-semibold text-slate-300">
               {selectedDrawProduct && isTripleProduct(selectedDrawProduct)
                 ? 'Triple Ganador (000–999)'
+                : selectedDrawProduct && isTerminalProduct(selectedDrawProduct)
+                ? 'Terminal Ganador (00–99)'
                 : 'Número / Animalito Ganador'}
             </label>
-            {selectedDrawProduct && !isTripleProduct(selectedDrawProduct) ? (
-              <select
-                value={winningNumber}
-                onChange={(e) => setWinningNumber(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
-              >
-                {selectedDrawProduct.animals.map((a) => (
-                  <option key={a.number} value={a.number}>
-                    {a.number} — {a.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
+            {selectedDrawProduct && isTripleProduct(selectedDrawProduct) ? (
               <input
                 type="text"
                 maxLength={3}
                 value={winningNumber}
                 onChange={(e) => setWinningNumber(e.target.value.replace(/\D/g, '').slice(0, 3))}
                 placeholder="Ej. 427"
+                className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
+              />
+            ) : selectedDrawProduct && isTerminalProduct(selectedDrawProduct) ? (
+              <input
+                type="text"
+                maxLength={2}
+                value={winningNumber}
+                onChange={(e) => setWinningNumber(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                placeholder="Ej. 42"
+                className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
+              />
+            ) : selectedDrawProduct && selectedDrawProduct.animals.length > 0 ? (
+              <select
+                value={winningNumber}
+                onChange={(e) => setWinningNumber(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              >
+                {winningNumber &&
+                  !selectedDrawProduct.animals.some((a) => a.number === winningNumber) && (
+                    <option value={winningNumber}>{winningNumber}</option>
+                  )}
+                {selectedDrawProduct.animals.map((a) => (
+                  <option key={a.number} value={a.number}>
+                    {a.number} — {a.name}
+                    {typeof a.multiplier === 'number' && a.multiplier > 0 ? ` (${a.multiplier}x)` : ''}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                maxLength={4}
+                value={winningNumber}
+                onChange={(e) => setWinningNumber(e.target.value.trim())}
+                placeholder="Número ganador"
                 className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b131b] px-3 py-2 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
               />
             )}
@@ -573,17 +789,52 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
         </div>
       </form>
 
-      {/* Tabla de Resultados Registrados */}
+      {/* Tabla de Resultados Registrados (Retención 15+ días) */}
       <div className="glass-surface overflow-x-auto rounded-xl border border-white/10">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-white/[0.03] px-4 py-3">
-          <div className="text-xs font-bold text-white">
-            Historial Global de Sorteos Premiados ({results.length})
+          <div>
+            <div className="text-xs font-bold text-white">
+              Historial Global de Sorteos Premiados ({results.length})
+            </div>
+            <div className="text-[11px] text-slate-400">
+              Archivo permanente indexado por fecha y sorteo (retención mínima garantizada 15+ días).
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b131b] p-0.5">
+              <button
+                type="button"
+                onClick={() => applyResultsPreset(0)}
+                className="rounded px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-white/10 hover:text-white whitespace-nowrap shrink-0"
+              >
+                Hoy
+              </button>
+              <button
+                type="button"
+                onClick={() => applyResultsPreset(6)}
+                className="rounded px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-white/10 hover:text-white whitespace-nowrap shrink-0"
+              >
+                7 días
+              </button>
+              <button
+                type="button"
+                onClick={() => applyResultsPreset(14)}
+                className="rounded px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-white/10 hover:text-white whitespace-nowrap shrink-0"
+              >
+                15 días
+              </button>
+            </div>
             <input
               type="date"
-              value={resultsDateFilter}
-              onChange={(e) => setResultsDateFilter(e.target.value)}
+              value={resultsFromDate}
+              onChange={(e) => setResultsFromDate(e.target.value)}
+              className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
+            />
+            <span className="text-xs text-slate-400">a</span>
+            <input
+              type="date"
+              value={resultsToDate}
+              onChange={(e) => setResultsToDate(e.target.value)}
               className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
             />
             <select
@@ -615,7 +866,7 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
               <th className="px-4 py-3">Fecha / Hora</th>
               <th className="px-4 py-3">Producto</th>
               <th className="px-4 py-3">Ganador</th>
-              <th className="px-4 py-3">Origen</th>
+              <th className="px-4 py-3">Origen / Conciliación</th>
               <th className="px-4 py-3 text-right">Premiados</th>
               <th className="px-4 py-3 text-right">Total Premios</th>
               <th className="px-4 py-3">Auditoría</th>
@@ -630,59 +881,76 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
                 </td>
               </tr>
             ) : (
-              results.map((r) => (
-                <tr key={r.id} className="hover:bg-white/[0.03]">
-                  <td className="px-4 py-3 font-mono text-slate-200 whitespace-nowrap">
-                    {r.draw_date} · {formatDrawTime12h(r.draw_time)}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="font-semibold text-white">{r.product_name}</span>{' '}
-                    <span className="font-mono text-[11px] text-slate-400">({r.product_code})</span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="font-mono text-sm font-bold text-amber-300">
-                      #{r.winning_number}
-                    </span>{' '}
-                    <span className="font-medium text-white">{r.winning_animal}</span>
-                  </td>
-                  <td className="px-4 py-3">
-                    {r.origen === 'api' ? (
-                      <span className="inline-flex items-center gap-1 rounded border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-200">
-                        <Bot className="h-3 w-3" />
-                        API: {r.provider_name || 'Auto'}
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center rounded border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] text-slate-300">
-                        Manual
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono text-slate-200 tabular-nums">
-                    {r.winning_tickets_count}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono font-bold text-emerald-300 tabular-nums">
-                    {formatMoney(r.total_payout)}
-                  </td>
-                  <td className="px-4 py-3 text-[11px] text-slate-400">
-                    <div>Pub: {r.published_by_name}</div>
-                    {r.editado_by_name && (
-                      <div className="text-amber-300">
-                        Edit: {r.editado_by_name} ({r.editado_at})
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => startEditResult(r)}
-                      className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/[0.12] whitespace-nowrap shrink-0"
-                    >
-                      <Edit3 className="h-3 w-3" />
-                      Editar
-                    </button>
-                  </td>
-                </tr>
-              ))
+              results.map((r) => {
+                const concState: ConciliacionEstado =
+                  r.conciliacion_estado || (r.origen === 'manual' ? 'manual' : 'unico');
+                const concInfo = CONCILIACION_TEXT[concState] || CONCILIACION_TEXT.unico;
+                return (
+                  <tr key={r.id} className="hover:bg-white/[0.03]">
+                    <td className="px-4 py-3 font-mono text-slate-200 whitespace-nowrap tabular-nums">
+                      {r.draw_date} · {formatDrawTime12h(r.draw_time)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="font-semibold text-white">{r.product_name}</span>{' '}
+                      <span className="font-mono text-[11px] text-slate-400">({r.product_code})</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="font-mono text-sm font-bold text-amber-300 tabular-nums">
+                        #{r.winning_number}
+                      </span>{' '}
+                      <span className="font-medium text-white">{r.winning_animal}</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      {r.origen === 'api' ? (
+                        <div className="space-y-0.5">
+                          <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-200">
+                            <Bot className="h-3 w-3 shrink-0" />
+                            <span>API: {r.provider_name || 'Auto'}</span>
+                          </div>
+                          <div className={`flex items-center gap-1 text-[11px] ${concInfo.cls}`}>
+                            {concState === 'coincide' ? (
+                              <CheckCheck className="h-3 w-3 shrink-0" />
+                            ) : concState === 'discrepancia' ? (
+                              <AlertTriangle className="h-3 w-3 shrink-0" />
+                            ) : null}
+                            <span>
+                              {concState === 'discrepancia' && r.numero_secundario
+                                ? `Dif (${r.fuente_secundaria || 'Alt'}: #${r.numero_secundario})`
+                                : concInfo.label}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] font-medium text-slate-300">Manual root@</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-slate-200 tabular-nums">
+                      {r.winning_tickets_count}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono font-bold text-emerald-300 tabular-nums">
+                      {formatMoney(r.total_payout)}
+                    </td>
+                    <td className="px-4 py-3 text-[11px] text-slate-400">
+                      <div>Pub: {r.published_by_name}</div>
+                      {r.editado_by_name && (
+                        <div className="text-amber-300">
+                          Edit: {r.editado_by_name} ({r.editado_at})
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => startEditResult(r)}
+                        className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/[0.12] whitespace-nowrap shrink-0"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        Editar
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
@@ -997,7 +1265,11 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
                           onClick={() => handleSyncProviderNow(p)}
                           className="inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50 whitespace-nowrap shrink-0"
                         >
-                          <Play className={`h-3 w-3 ${syncing ? 'animate-pulse' : ''}`} />
+                          {syncing ? (
+                            <RefreshCw className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Play className="h-3 w-3" />
+                          )}
                           {syncing ? 'Consultando...' : 'Sincronizar Ahora'}
                         </button>
                         <button

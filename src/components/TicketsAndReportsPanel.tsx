@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import {api} from '../lib/api';
+import {getCaracasCurrentTime, getCaracasTodayISO} from '../shared/resultsParser';
 import {
   DEFAULT_EFFECTIVE_PERMISSIONS,
   ROLE_LABELS,
@@ -118,6 +119,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
 
   // Category 3 (Results) state
   const [draws, setDraws] = useState<DrawResult[]>([]);
+  const [resultDate, setResultDate] = useState(getCaracasTodayISO());
   const [resultProductId, setResultProductId] = useState<string>('0');
   const [resultDrawTime, setResultDrawTime] = useState<string>('');
   const [resultSearch, setResultSearch] = useState('');
@@ -218,9 +220,9 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
         });
         setTickets(res.tickets || []);
       } else if (activeSection === 'resultados') {
-        const sameDay = fromDate === toDate;
         const res = await api.getDraws({
-          date: sameDay ? fromDate : '',
+          from: resultDate,
+          to: resultDate,
           product_id: Number(resultProductId) || 0,
         });
         setDraws(res.draws || []);
@@ -236,6 +238,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
     ticketStatusTab,
     search,
     resultProductId,
+    resultDate,
   ]);
 
   useEffect(() => {
@@ -393,17 +396,45 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
 
   const filteredDraws = useMemo(() => {
     const q = resultSearch.trim().toLowerCase();
-    return draws.filter((d) => {
-      if (d.draw_date < fromDate || d.draw_date > toDate) return false;
-      if (Number(resultProductId) > 0 && d.product_id !== Number(resultProductId)) return false;
-      if (resultDrawTime && d.draw_time !== resultDrawTime) return false;
+    const map = new Map<string, DrawResult>();
+    const todayIso = getCaracasTodayISO();
+    const currentTime = getCaracasCurrentTime();
+    for (const d of draws) {
+      if (d.draw_date !== resultDate) continue;
+      if (resultDate === todayIso && d.draw_time > currentTime) continue;
+      if (Number(resultProductId) > 0 && d.product_id !== Number(resultProductId)) continue;
+      if (resultDrawTime && d.draw_time !== resultDrawTime) continue;
+
+      // Validate against product's official schedule times
+      const prod = products.find((p) => p.id === d.product_id);
+      if (prod && prod.draw_times && prod.draw_times.length > 0) {
+        if (!prod.draw_times.includes(d.draw_time)) continue;
+      }
+
       if (q) {
         const hay = `${d.product_name} ${d.product_code} ${d.winning_number} ${d.winning_animal}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!hay.includes(q)) continue;
       }
-      return true;
-    });
-  }, [draws, fromDate, toDate, resultProductId, resultDrawTime, resultSearch]);
+      const key = `${d.product_id}-${d.draw_date}-${d.draw_time}`;
+      if (!map.has(key)) {
+        map.set(key, d);
+      }
+    }
+    return Array.from(map.values());
+  }, [draws, resultDate, resultProductId, resultDrawTime, resultSearch, products]);
+
+  const groupedDraws = useMemo(() => {
+    const map = new Map<string, { productName: string; productCode: string; draws: DrawResult[] }>();
+    const sorted = [...filteredDraws].sort((a, b) => a.draw_time.localeCompare(b.draw_time));
+    for (const d of sorted) {
+      const key = `${d.product_id}-${d.product_name}`;
+      if (!map.has(key)) {
+        map.set(key, { productName: d.product_name, productCode: d.product_code, draws: [] });
+      }
+      map.get(key)!.draws.push(d);
+    }
+    return Array.from(map.values());
+  }, [filteredDraws]);
 
   const handlePayTicket = async (ticket: Ticket) => {
     setActionMsg(null);
@@ -574,6 +605,13 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                 className="rounded-md px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:bg-[#283645] hover:text-white whitespace-nowrap shrink-0"
               >
                 7 días
+              </button>
+              <button
+                type="button"
+                onClick={() => setPresetRange(14)}
+                className="rounded-md px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:bg-[#283645] hover:text-white whitespace-nowrap shrink-0"
+              >
+                15 días
               </button>
             </div>
             <input
@@ -1397,6 +1435,13 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
             <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={resultDate}
+                onChange={(e) => setResultDate(e.target.value)}
+                className="rounded-lg border border-white/15 bg-[#0b131b] px-3 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              />
+
               <select
                 value={resultProductId}
                 onChange={(e) => {
@@ -1425,6 +1470,15 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                   </option>
                 ))}
               </select>
+
+              <button
+                type="button"
+                onClick={() => loadData()}
+                className="btn-emerald inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white shadow-md"
+              >
+                <Search className="h-3.5 w-3.5" />
+                Buscar
+              </button>
             </div>
 
             <div className="relative w-full sm:w-64">
@@ -1439,66 +1493,56 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
             </div>
           </div>
 
-          <div className="glass-surface overflow-x-auto rounded-xl border border-white/10">
+          <div className="glass-surface overflow-hidden rounded-xl border border-white/10">
             <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-3">
               <h3 className="font-display text-sm font-bold text-white">
-                Resultados Ganadores por Horario y Producto
+                Resultados Ganadores para el {resultDate}
               </h3>
               <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                 {filteredDraws.length} sorteos
               </span>
             </div>
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-white/10 bg-white/[0.04] font-semibold text-slate-300">
-                <tr>
-                  <th className="px-4 py-3.5">Fecha / Hora</th>
-                  <th className="px-4 py-3.5">Producto / Lotería</th>
-                  <th className="px-4 py-3.5">Número / Animalito Ganador</th>
-                  <th className="px-4 py-3.5 text-right">Tickets Ganadores</th>
-                  <th className="px-4 py-3.5 text-right">Total Premios</th>
-                  <th className="px-4 py-3.5">Publicado por</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.08]">
-                {loading ? (
-                  <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                      Consultando resultados oficiales...
-                    </td>
-                  </tr>
-                ) : filteredDraws.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-400">
-                      No hay resultados ganadores publicados para el rango de fechas y filtros seleccionados.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredDraws.map((d) => (
-                    <tr key={d.id} className="transition-colors hover:bg-white/[0.03]">
-                      <td className="px-4 py-3.5 font-mono text-slate-200 tabular-nums whitespace-nowrap">
-                        {d.draw_date} · {formatDrawTime12h(d.draw_time)}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className="font-semibold text-white">{d.product_name}</span>{' '}
-                        <span className="font-mono text-[11px] text-slate-400">
-                          ({d.product_code})
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-sm font-bold text-emerald-300 tabular-nums">
-                        #{d.winning_number} {d.winning_animal}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-semibold text-white tabular-nums">
-                        {d.winning_tickets_count}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-bold text-amber-300 tabular-nums">
-                        {formatMoney(d.total_payout)}
-                      </td>
-                      <td className="px-4 py-3.5 text-slate-300">{d.published_by_name}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+
+            {loading ? (
+              <div className="px-4 py-12 text-center text-xs text-slate-400">
+                Consultando resultados oficiales del día...
+              </div>
+            ) : groupedDraws.length === 0 ? (
+              <div className="px-4 py-12 text-center text-sm text-slate-400">
+                No hay resultados ganadores publicados para la fecha {resultDate} y filtros seleccionados.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/10">
+                {groupedDraws.map((group) => (
+                  <div key={group.productName} className="bg-[#080e14]">
+                    <div className="flex items-center justify-between bg-white/[0.05] px-4 py-2.5 text-xs font-bold text-white tracking-wide">
+                      <span>{group.productName} ({group.productCode})</span>
+                      <span className="font-mono text-[11px] text-slate-400">{group.draws.length} sorteos</span>
+                    </div>
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-white/10 bg-white/[0.02] text-[11px] font-semibold text-slate-400">
+                        <tr>
+                          <th className="px-4 py-2.5 w-1/3">Horario</th>
+                          <th className="px-4 py-2.5 w-2/3">Número / Animalito Ganador</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.06]">
+                        {group.draws.map((d) => (
+                          <tr key={d.id} className="transition-colors hover:bg-white/[0.03]">
+                            <td className="px-4 py-3 font-mono text-slate-300 tabular-nums whitespace-nowrap">
+                              {formatDrawTime12h(d.draw_time)} <span className="text-[10px] text-slate-500">({d.draw_time})</span>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-sm font-bold text-emerald-300 tabular-nums">
+                              #{d.winning_number} {d.winning_animal}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1577,6 +1621,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                           <div className="mt-0.5 text-[11px] text-slate-400">
                             {item.product_name} · {formatDrawTime12h(item.draw_time)} ·{' '}
                             {item.draw_date}
+                            {isMulti && ' · Vigencia: 11 sorteos consecutivos'}
                           </div>
                         </div>
                         <div className="shrink-0 text-right font-mono tabular-nums">
@@ -1627,7 +1672,11 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
               </div>
 
               <div className="rounded-lg border border-white/10 bg-[#0b131b] p-4">
-                <ThermalReceipt ticket={selectedTicket} settings={printerSettings} />
+                <ThermalReceipt
+                  ticket={selectedTicket}
+                  settings={printerSettings}
+                  products={products}
+                />
               </div>
             </div>
           </div>

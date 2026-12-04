@@ -11,6 +11,7 @@ export type TicketStatus = 'pendiente' | 'premiado' | 'pagado' | 'no_premiado' |
 export interface AnimalitoEntry {
   number: string;
   name: string;
+  multiplier?: number;
 }
 
 export interface HierarchyNode {
@@ -41,7 +42,12 @@ export interface HierarchyNode {
 
 export type AnimalSet =
   | 'standard_38'
+  | 'mega_40'
   | 'extended_77'
+  | 'centena_100'
+  | 'selva_103'
+  | 'loto_chaima_57'
+  | 'guacharito_101'
   | 'custom'
   | 'triple_1000'
   | 'terminal_100'
@@ -108,7 +114,8 @@ export const DEFAULT_SYSTEM_GAME_TYPES: GameTypeDefinition[] = [
     id: 3,
     code: 'TRIPLETAS',
     name: 'Tripletas (3 Selecciones)',
-    description: 'Combinación de 3 números/animalitos distintos; gana si los 3 salen en sorteos del día.',
+    description:
+      'Combinación de 3 números/animalitos distintos; válida por 11 sorteos consecutivos desde el sorteo seleccionado.',
     selecciones_por_jugada: 3,
     orden_importa: false,
     permite_repetidos: false,
@@ -498,12 +505,32 @@ export interface MasterRiskLimit {
   updated_at: string;
 }
 
+export type ConciliacionEstado = 'unico' | 'coincide' | 'discrepancia' | 'manual';
+
 export interface MasterDrawResult extends DrawResult {
   origen: 'manual' | 'api';
+  conciliacion_estado?: ConciliacionEstado;
+  fuente_secundaria?: string | null;
+  numero_secundario?: string | null;
   provider_id: number | null;
   provider_name: string | null;
   editado_by_name: string | null;
   editado_at: string | null;
+}
+
+export interface ExtractedDrawItem {
+  external_key: string;
+  product_code: string;
+  draw_date: string;
+  draw_time: string;
+  winning_number: string;
+  animal_name?: string;
+  source_name?: string;
+  provider_id?: number | null;
+  conciliacion_estado?: ConciliacionEstado;
+  fuente_secundaria?: string;
+  numero_secundario?: string;
+  raw_snippet?: string;
 }
 
 export type ApiProviderType = 'tuazar' | 'loteriadehoy' | 'custom_json' | 'scraping';
@@ -722,7 +749,143 @@ export const EXTENDED_77_ANIMALITOS: AnimalitoEntry[] = [
   {number: '75', name: 'Guácharo'},
 ];
 
+export const MEGA_40_ANIMALITOS: AnimalitoEntry[] = [
+  ...STANDARD_38_ANIMALITOS,
+  {number: '37', name: 'Hormiga'},
+  {number: '38', name: 'Búho'},
+  {number: '39', name: 'Conejo'},
+  {number: '40', name: 'Avispa'},
+];
+
+export const CENTENA_100_ANIMALITOS: AnimalitoEntry[] = [
+  ...EXTENDED_77_ANIMALITOS,
+  {number: '76', name: 'Gallo Negro'},
+  {number: '77', name: 'León Blanco'},
+  {number: '78', name: 'Gavilán Real'},
+  {number: '79', name: 'Fénix'},
+  {number: '80', name: 'Murciélago'},
+  {number: '81', name: 'Pelícano Real'},
+  {number: '82', name: 'Búfalo'},
+  {number: '83', name: 'Búho'},
+  {number: '84', name: 'Pavo Real Blanco'},
+  {number: '85', name: 'Tucán Dorado'},
+  {number: '86', name: 'Pantera Negra'},
+  {number: '87', name: 'Águila Real'},
+  {number: '88', name: 'Tigre Blanco'},
+  {number: '89', name: 'Anguila'},
+  {number: '90', name: 'Cobra'},
+  {number: '91', name: 'Puma Dorado'},
+  {number: '92', name: 'Delfín Rosado'},
+  {number: '93', name: 'Ballena Azul'},
+  {number: '94', name: 'Alacrán Rojo'},
+  {number: '95', name: 'Caimán Verde'},
+  {number: '96', name: 'Venado Real'},
+  {number: '97', name: 'Loro'},
+  {number: '98', name: 'Tiburón Blanco'},
+  {number: '99', name: 'Centena Dorada'},
+];
+
+export const GUACHARITO_101_ANIMALITOS: AnimalitoEntry[] = [
+  ...CENTENA_100_ANIMALITOS.filter(a => a.number !== '99'),
+  {number: '99', name: 'Comodín (Centena Dorada)', multiplier: 150},
+];
+
+export const SELVA_PLUS_103_ANIMALITOS: AnimalitoEntry[] = [
+  ...STANDARD_38_ANIMALITOS,
+  {number: '37', name: 'Tortuga'},
+  {number: '38', name: 'Búfalo'},
+  {number: '39', name: 'Lechuza'},
+  {number: '40', name: 'Avispa'},
+  {number: '41', name: 'Canguro'},
+  {number: '42', name: 'Tucán'},
+  {number: '43', name: 'Mariposa'},
+  {number: '44', name: 'Chigüire'},
+  {number: '45', name: 'Garza'},
+  {number: '46', name: 'Puma'},
+  {number: '47', name: 'Pavo Real'},
+  {number: '48', name: 'Puercoespín'},
+  {number: '49', name: 'Pereza'},
+  {number: '50', name: 'Canario'},
+  {number: '51', name: 'Pelícano'},
+  {number: '52', name: 'Pulpo'},
+  {number: '53', name: 'Caracol'},
+  {number: '54', name: 'Grillo'},
+  {number: '55', name: 'Oso Hormiguero'},
+  {number: '56', name: 'Tiburón'},
+  {number: '57', name: 'Pato'},
+  {number: '58', name: 'Hormiga'},
+  {number: '59', name: 'Pantera'},
+  {number: '60', name: 'Camaleón'},
+  {number: '61', name: 'Panda'},
+  {number: '62', name: 'Cachicamo'},
+  {number: '63', name: 'Cangrejo'},
+  {number: '64', name: 'Gavilán'},
+  {number: '65', name: 'Araña'},
+  {number: '66', name: 'Lobo'},
+  {number: '67', name: 'Avestruz'},
+  {number: '68', name: 'Jaguar'},
+  {number: '69', name: 'Conejo'},
+  {number: '70', name: 'Bisonte'},
+  {number: '71', name: 'Guacamaya'},
+  {number: '72', name: 'Gorila'},
+  {number: '73', name: 'Hipopótamo'},
+  {number: '74', name: 'Turpial'},
+  {number: '75', name: 'Guácharo'},
+  {number: '76', name: 'Rinoceronte'},
+  {number: '77', name: 'Pingüino'},
+  {number: '78', name: 'Antílope'},
+  {number: '79', name: 'Calamar'},
+  {number: '80', name: 'Murciélago'},
+  {number: '81', name: 'Cuervo'},
+  {number: '82', name: 'Cucaracha'},
+  {number: '83', name: 'Búho'},
+  {number: '84', name: 'Camarón'},
+  {number: '85', name: 'Hamster'},
+  {number: '86', name: 'Buey'},
+  {number: '87', name: 'Cabra'},
+  {number: '88', name: 'Erizo de mar'},
+  {number: '89', name: 'Anguila'},
+  {number: '90', name: 'Hurón'},
+  {number: '91', name: 'Morrocoy'},
+  {number: '92', name: 'Cisne'},
+  {number: '93', name: 'Gaviota'},
+  {number: '94', name: 'Paují'},
+  {number: '95', name: 'Escarabajo'},
+  {number: '96', name: 'Caballito de mar'},
+  {number: '97', name: 'Loro'},
+  {number: '98', name: 'Cocodrilo'},
+  {number: '99', name: 'Halcón'},
+  {number: 'A', name: 'Comodín A (Leoncito)', multiplier: 150},
+  {number: 'B', name: 'Comodín B (Selva Plus)', multiplier: 200},
+];
+
+export const LOTO_CHAIMA_57_ANIMALITOS: AnimalitoEntry[] = [
+  ...STANDARD_38_ANIMALITOS,
+  {number: '37', name: 'Tortuga'},
+  {number: '38', name: 'Búfalo'},
+  {number: '39', name: 'Lechuza'},
+  {number: '40', name: 'Avispa'},
+  {number: '41', name: 'Canguro'},
+  {number: '42', name: 'Tucán'},
+  {number: '43', name: 'Mariposa'},
+  {number: '44', name: 'Chigüire'},
+  {number: '45', name: 'Garza'},
+  {number: '46', name: 'Puma'},
+  {number: '47', name: 'Pavo Real'},
+  {number: '48', name: 'Puercoespín'},
+  {number: '49', name: 'Pereza'},
+  {number: '50', name: 'Canario'},
+  {number: '51', name: 'Pelícano'},
+  {number: '52', name: 'Pulpo'},
+  {number: '53', name: 'Caracol'},
+  {number: '54', name: 'Grillo'},
+  {number: '55', name: 'Oso Hormiguero'},
+  {number: '56', name: 'Tiburón'},
+  {number: '57', name: 'Pato'},
+];
+
 export const DEFAULT_DRAW_HOURS_ON_HOUR = [
+  '08:00',
   '09:00',
   '10:00',
   '11:00',
@@ -754,7 +917,7 @@ export interface DefaultProductSeed {
   code: string;
   name: string;
   payout_multiplier: number;
-  animal_set: 'standard_38' | 'extended_77' | 'triple_1000';
+  animal_set: AnimalSet;
   draw_times: string[];
 }
 
@@ -783,23 +946,53 @@ export const DEFAULT_LOTTERY_PRODUCTS: DefaultProductSeed[] = [
   {
     code: 'SP',
     name: 'Selva Plus',
-    payout_multiplier: 30,
-    animal_set: 'standard_38',
-    draw_times: DEFAULT_DRAW_HOURS_ON_HOUR,
+    payout_multiplier: 80,
+    animal_set: 'selva_103',
+    draw_times: [
+      '08:15',
+      '09:15',
+      '10:15',
+      '11:15',
+      '12:15',
+      '13:15',
+      '14:15',
+      '15:15',
+      '16:15',
+      '17:15',
+      '18:15',
+      '19:15',
+      '20:15',
+    ],
   },
   {
     code: 'LC',
     name: 'Loto Chaima',
-    payout_multiplier: 30,
-    animal_set: 'standard_38',
-    draw_times: DEFAULT_DRAW_HOURS_ON_HOUR,
+    payout_multiplier: 40,
+    animal_set: 'loto_chaima_57',
+    draw_times: [
+      '08:00',
+      '09:00',
+      '10:00',
+      '11:00',
+      '12:00',
+      '13:00',
+      '14:00',
+      '15:00',
+      '16:00',
+      '17:00',
+      '18:00',
+      '19:00',
+    ],
   },
   {
     code: 'GU',
-    name: 'Guacharito',
-    payout_multiplier: 30,
-    animal_set: 'standard_38',
-    draw_times: DEFAULT_DRAW_HOURS_HALF_HOUR,
+    name: 'El Guacharito Millonario',
+    payout_multiplier: 70,
+    animal_set: 'guacharito_101',
+    draw_times: [
+      '08:30', '09:30', '10:30', '11:30', '12:30', '13:30',
+      '14:30', '15:30', '16:30', '17:30', '18:30', '19:30'
+    ],
   },
 ];
 
@@ -918,7 +1111,19 @@ export function formatDrawTime12h(time24: string): string {
 
 export function normalizeAnimalNumber(raw: string): string {
   const trimmed = raw.trim();
+  const upper = trimmed
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+  if (upper === 'A' || upper === '0A' || upper === 'COMODIN A' || upper === 'LEONCITO') {
+    return 'A';
+  }
+  if (upper === 'B' || upper === '0B' || upper === 'COMODIN B' || upper === 'SELVA PLUS') {
+    return 'B';
+  }
   if (trimmed === '0' || trimmed === '00') return trimmed;
+  if (!/^\d+$/.test(trimmed)) return upper;
   const parsed = Number.parseInt(trimmed, 10);
   if (Number.isNaN(parsed) || parsed < 0) return trimmed;
   if (parsed === 0) return '0';
@@ -988,6 +1193,75 @@ export function getLocalTodayISO(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export const TRIPLETA_DRAW_WINDOW = 11;
+
+export interface TripletaWindowInfo {
+  totalDraws: number;
+  startDate: string;
+  startTime: string;
+  endDate: string;
+  endTime: string;
+  crossesNextDay: boolean;
+  extraDays: number;
+  summaryText: string;
+}
+
+function addDaysISO(dateIso: string, days: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso);
+  if (!match) return dateIso;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function getTripletaDrawWindow(
+  drawTimes: string[] | undefined | null,
+  startDateIso: string,
+  startTime: string,
+  count = TRIPLETA_DRAW_WINDOW
+): TripletaWindowInfo | null {
+  const times = Array.from(
+    new Set((drawTimes ?? []).map((t) => t.trim()).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+  if (times.length === 0 || !startTime) return null;
+
+  const limit = Math.max(1, count);
+  let startIdx = times.findIndex((t) => t >= startTime);
+  let startDayOffset = 0;
+  if (startIdx < 0) {
+    startIdx = 0;
+    startDayOffset = 1;
+  }
+
+  const endAbs = startIdx + limit - 1;
+  const endDayOffset = startDayOffset + Math.floor(endAbs / times.length);
+  const endTime = times[endAbs % times.length];
+  const actualStartDate = startDayOffset > 0 ? addDaysISO(startDateIso, startDayOffset) : startDateIso;
+  const endDate = endDayOffset > 0 ? addDaysISO(startDateIso, endDayOffset) : startDateIso;
+  const extraDays = endDayOffset - startDayOffset;
+  const crossesNextDay = extraDays > 0;
+
+  const startLabel = formatDrawTime12h(times[startIdx]);
+  const endLabel = formatDrawTime12h(endTime);
+  const endDateShort = endDate.slice(5).split('-').reverse().join('/');
+  const summaryText = crossesNextDay
+    ? `${limit} sorteos (${startLabel} → ${endLabel} del ${endDateShort})`
+    : `${limit} sorteos (${startLabel} → ${endLabel})`;
+
+  return {
+    totalDraws: limit,
+    startDate: actualStartDate,
+    startTime: times[startIdx],
+    endDate,
+    endTime,
+    crossesNextDay,
+    extraDays,
+    summaryText,
+  };
 }
 
 export function formatMoney(amount: number, currency = 'Bs.'): string {
