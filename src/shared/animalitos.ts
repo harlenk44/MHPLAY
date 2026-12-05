@@ -1346,3 +1346,13 @@ export function getRouletteColor(animalNumber: string): RouletteColor {
   return ROULETTE_RED_NUMBERS.has(num) ? 'red' : 'black';
 }
 
+export function getShortAnimalName(name: string): string {
+  if (!name) return '';
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .slice(0, 3)
+    .toUpperCase();
+}
+

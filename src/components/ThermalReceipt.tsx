@@ -3,6 +3,7 @@ import {
   STATUS_LABELS,
   TRIPLETA_DRAW_WINDOW,
   formatDrawTime12h,
+  getShortAnimalName,
   getTripletaDrawWindow,
   type LotteryProduct,
   type PrinterSettings,
@@ -62,6 +63,8 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
   }
 
   const widthClass = settings.paper_width === '80mm' ? 'w-[302px]' : 'w-[228px]';
+  const isCompact = (ticket.items?.length ?? 0) >= 3;
+  const colsClass = settings.paper_width === '80mm' ? 'grid-cols-3' : 'grid-cols-2';
 
   return (
     <div
@@ -124,61 +127,137 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
         {Array.from(grouped.entries()).map(([header, items]) => (
           <div key={header}>
             <div className="text-[10px] font-bold">{header}</div>
-            <div className="mt-1 space-y-1 tabular-nums">
-              {items.map((item) => {
-                const isMulti =
-                  (Array.isArray(item.selections) && item.selections.length > 1) ||
-                  item.game_type_code === 'TRIPLETAS';
-                const showTypeBadge =
-                  Boolean(item.game_type_code) && item.game_type_code !== 'ANIMALITOS';
-                const typeTag =
-                  item.game_type_code === 'TRIPLETAS'
-                    ? 'TRIPLETA'
-                    : item.game_type_code || '';
-                const prod = products?.find((p) => p.id === item.product_id);
-                const refProd = prod?.producto_referencia_id
-                  ? products?.find((p) => p.id === prod.producto_referencia_id) || prod
-                  : prod;
-                const winInfo = isMulti
-                  ? getTripletaDrawWindow(
-                      refProd?.draw_times,
-                      item.draw_date,
-                      item.draw_time,
-                      TRIPLETA_DRAW_WINDOW
-                    )
-                  : null;
-                return (
-                  <div key={item.id} className="text-[11px]">
-                    <div className="flex justify-between gap-2">
-                      <span className={isMulti ? 'font-bold break-words' : 'truncate'}>
-                        {showTypeBadge && (
-                          <span className="mr-1 font-bold">[{typeTag}]</span>
-                        )}
-                        #{item.animal_number}
-                        {!isMulti && ` ${item.animal_name}`}
-                        {item.is_winner === 1 ? ' *GANO*' : ''}
-                      </span>
-                      <span className="shrink-0 font-semibold">
-                        {ticket.currency} {item.amount.toFixed(2)}
-                      </span>
-                    </div>
-                    {isMulti && (
-                      <>
-                        <div className="pl-1 text-[9px] leading-tight text-slate-700 break-words">
+            {isCompact ? (
+              <div className={`mt-1 grid ${colsClass} gap-x-2 gap-y-1 tabular-nums`}>
+                {items.map((item) => {
+                  const isMulti =
+                    (Array.isArray(item.selections) && item.selections.length > 1) ||
+                    item.game_type_code === 'TRIPLETAS';
+                  const showTypeBadge =
+                    Boolean(item.game_type_code) && item.game_type_code !== 'ANIMALITOS';
+                  const typeTag =
+                    item.game_type_code === 'TRIPLETAS'
+                      ? 'TRIPLETA'
+                      : item.game_type_code || '';
+                  const prod = products?.find((p) => p.id === item.product_id);
+                  const refProd = prod?.producto_referencia_id
+                    ? products?.find((p) => p.id === prod.producto_referencia_id) || prod
+                    : prod;
+                  const winInfo = isMulti
+                    ? getTripletaDrawWindow(
+                        refProd?.draw_times,
+                        item.draw_date,
+                        item.draw_time,
+                        TRIPLETA_DRAW_WINDOW
+                      )
+                    : null;
+
+                  if (isMulti) {
+                    return (
+                      <div
+                        key={item.id}
+                        className="col-span-full border-b border-dotted border-slate-300 pb-1 text-[10px]"
+                      >
+                        <div className="flex justify-between gap-1 font-bold">
+                          <span>
+                            [{typeTag}] #{item.animal_number}
+                          </span>
+                          <span className="shrink-0">
+                            {ticket.currency} {item.amount.toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="text-[9px] leading-tight text-slate-700 break-words">
                           {item.animal_name} ({item.payout_multiplier}x)
                         </div>
-                        <div className="pl-1 text-[9px] font-semibold leading-tight text-slate-800 break-words">
+                        <div className="text-[8px] font-semibold text-slate-800">
                           Vigencia:{' '}
                           {winInfo
                             ? winInfo.summaryText
                             : `11 sorteos desde ${formatDrawTime12h(item.draw_time)}`}
                         </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                      </div>
+                    );
+                  }
+
+                  const shortName = getShortAnimalName(item.animal_name);
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between border-b border-dotted border-slate-300 pb-0.5 text-[10px] leading-tight"
+                    >
+                      <span className="truncate pr-1 font-bold">
+                        {showTypeBadge && (
+                          <span className="mr-0.5 text-[8px] font-semibold">
+                            [{typeTag.slice(0, 3)}]
+                          </span>
+                        )}
+                        #{item.animal_number} {shortName}
+                        {item.is_winner === 1 ? '*' : ''}
+                      </span>
+                      <span className="shrink-0 font-semibold font-mono">
+                        {item.amount.toFixed(2)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mt-1 space-y-1 tabular-nums">
+                {items.map((item) => {
+                  const isMulti =
+                    (Array.isArray(item.selections) && item.selections.length > 1) ||
+                    item.game_type_code === 'TRIPLETAS';
+                  const showTypeBadge =
+                    Boolean(item.game_type_code) && item.game_type_code !== 'ANIMALITOS';
+                  const typeTag =
+                    item.game_type_code === 'TRIPLETAS'
+                      ? 'TRIPLETA'
+                      : item.game_type_code || '';
+                  const prod = products?.find((p) => p.id === item.product_id);
+                  const refProd = prod?.producto_referencia_id
+                    ? products?.find((p) => p.id === prod.producto_referencia_id) || prod
+                    : prod;
+                  const winInfo = isMulti
+                    ? getTripletaDrawWindow(
+                        refProd?.draw_times,
+                        item.draw_date,
+                        item.draw_time,
+                        TRIPLETA_DRAW_WINDOW
+                      )
+                    : null;
+                  return (
+                    <div key={item.id} className="text-[11px]">
+                      <div className="flex justify-between gap-2">
+                        <span className={isMulti ? 'font-bold break-words' : 'truncate'}>
+                          {showTypeBadge && (
+                            <span className="mr-1 font-bold">[{typeTag}]</span>
+                          )}
+                          #{item.animal_number}
+                          {!isMulti && ` ${item.animal_name}`}
+                          {item.is_winner === 1 ? ' *GANO*' : ''}
+                        </span>
+                        <span className="shrink-0 font-semibold">
+                          {ticket.currency} {item.amount.toFixed(2)}
+                        </span>
+                      </div>
+                      {isMulti && (
+                        <>
+                          <div className="pl-1 text-[9px] leading-tight text-slate-700 break-words">
+                            {item.animal_name} ({item.payout_multiplier}x)
+                          </div>
+                          <div className="pl-1 text-[9px] font-semibold leading-tight text-slate-800 break-words">
+                            Vigencia:{' '}
+                            {winInfo
+                              ? winInfo.summaryText
+                              : `11 sorteos desde ${formatDrawTime12h(item.draw_time)}`}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ))}
       </div>

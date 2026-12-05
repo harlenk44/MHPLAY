@@ -1,4 +1,9 @@
-import {formatDrawTime12h, type PrinterSettings, type Ticket} from '../shared/animalitos';
+import {
+  formatDrawTime12h,
+  getShortAnimalName,
+  type PrinterSettings,
+  type Ticket,
+} from '../shared/animalitos';
 
 function sanitizeAscii(text: string): string {
   return text
@@ -15,6 +20,32 @@ function padLine(left: string, right: string, width: number): string {
     return `${l.slice(0, Math.max(1, width - r.length - 1))} ${r}`;
   }
   return `${l}${' '.repeat(space)}${r}`;
+}
+
+function formatEscPosCell(item: Ticket['items'][0], colWidth: number): string {
+  const shortName = getShortAnimalName(item.animal_name);
+  const left = sanitizeAscii(`#${item.animal_number} ${shortName}`);
+  const right = item.amount.toFixed(2);
+  const space = Math.max(1, colWidth - left.length - right.length);
+  if (left.length + right.length >= colWidth) {
+    return `${left.slice(0, Math.max(1, colWidth - right.length - 1))} ${right}`;
+  }
+  return `${left}${' '.repeat(space)}${right}`;
+}
+
+function formatEscPosRow(
+  items: Ticket['items'],
+  numCols: number,
+  colWidth: number,
+  totalWidth: number
+): string {
+  const parts: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const isLastCol = i === numCols - 1;
+    const thisWidth = isLastCol ? totalWidth - (numCols - 1) * colWidth : colWidth;
+    parts.push(formatEscPosCell(items[i], thisWidth));
+  }
+  return parts.join('');
 }
 
 /**
@@ -75,14 +106,47 @@ export function buildEscPosReceipt(ticket: Ticket, settings: PrinterSettings): U
     groups.set(key, list);
   }
 
+  const isCompact = (ticket.items?.length ?? 0) >= 3;
+  const numCols = width >= 48 ? 3 : 2;
+  const colWidth = Math.floor(width / numCols);
+
   for (const [groupTitle, items] of groups.entries()) {
     pushBytes(0x1b, 0x45, 0x01);
     pushText(groupTitle);
     pushBytes(0x1b, 0x45, 0x00);
-    for (const item of items) {
-      const left = `  #${item.animal_number} ${item.animal_name}`;
-      const right = `${ticket.currency} ${item.amount.toFixed(2)}`;
-      pushText(padLine(left, right, width));
+
+    if (isCompact) {
+      let rowItems: Ticket['items'] = [];
+      for (const item of items) {
+        const isMulti =
+          (Array.isArray(item.selections) && item.selections.length > 1) ||
+          item.game_type_code === 'TRIPLETAS';
+        if (isMulti) {
+          if (rowItems.length > 0) {
+            pushText(formatEscPosRow(rowItems, numCols, colWidth, width));
+            rowItems = [];
+          }
+          const left = `  [TRIPLETA] #${item.animal_number}`;
+          const right = `${ticket.currency} ${item.amount.toFixed(2)}`;
+          pushText(padLine(left, right, width));
+          pushText(`  ${sanitizeAscii(item.animal_name)}`);
+        } else {
+          rowItems.push(item);
+          if (rowItems.length === numCols) {
+            pushText(formatEscPosRow(rowItems, numCols, colWidth, width));
+            rowItems = [];
+          }
+        }
+      }
+      if (rowItems.length > 0) {
+        pushText(formatEscPosRow(rowItems, numCols, colWidth, width));
+      }
+    } else {
+      for (const item of items) {
+        const left = `  #${item.animal_number} ${item.animal_name}`;
+        const right = `${ticket.currency} ${item.amount.toFixed(2)}`;
+        pushText(padLine(left, right, width));
+      }
     }
   }
 
