@@ -669,6 +669,7 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
               {activeView === 'reportes' && permissions.mod_reportes && (
                 <TicketsAndReportsPanel
                   mode="banca"
+                  currentUser={currentUser}
                   section={reportSection}
                   onSectionChange={(sec) => navigateToView('reportes', sec)}
                   products={products}

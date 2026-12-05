@@ -1,16 +1,23 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
+  ArrowLeft,
   Award,
   Ban,
   BarChart3,
+  Building2,
   CheckCircle2,
+  ChevronRight,
   Download,
   Eye,
   Grid2x2,
+  Landmark,
+  Layers,
   Printer,
   RefreshCw,
   Search,
+  Store,
   Ticket as TicketIcon,
+  Users,
   X,
 } from 'lucide-react';
 import {api} from '../lib/api';
@@ -27,9 +34,11 @@ import {
   type DrawResult,
   type EffectivePermissions,
   type HierarchyNode,
+  type HierarchyReportRow,
   type LotteryProduct,
   type PrinterSettings,
   type ProductReportRow,
+  type Role,
   type SalesReportResponse,
   type Ticket,
   type TicketStatus,
@@ -46,6 +55,7 @@ type TicketFilterTab = 'vendidos' | 'premiado' | 'pendiente' | 'pagado' | 'anula
 
 interface TicketsAndReportsPanelProps {
   mode?: 'banca' | 'taquilla';
+  currentUser?: HierarchyNode;
   section?: ReportCategorySection;
   onSectionChange?: (section: ReportCategorySection) => void;
   products?: LotteryProduct[];
@@ -73,6 +83,7 @@ const TICKET_STATUS_TABS: {id: TicketFilterTab; label: string}[] = [
 
 export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
   mode = 'banca',
+  currentUser,
   section,
   onSectionChange,
   products = [],
@@ -282,46 +293,230 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
     }
   };
 
+  // Drill-down Hierarchy Navigation State for Sales Report
+  const userRootNode = useMemo<HierarchyNode | null>(() => {
+    if (currentUser) {
+      const found = nodes.find((n) => n.id === currentUser.id);
+      if (found) return found;
+      return currentUser;
+    }
+    const top = nodes.find((n) => n.parent_id === null) || nodes[0] || null;
+    return top;
+  }, [currentUser, nodes]);
+
+  const [drillPath, setDrillPath] = useState<HierarchyNode[]>([]);
+
+  useEffect(() => {
+    if (userRootNode) {
+      setDrillPath((prev) => {
+        if (prev.length === 0 || prev[0].id !== userRootNode.id) {
+          return [userRootNode];
+        }
+        return prev;
+      });
+    }
+  }, [userRootNode]);
+
+  // Keep node references refreshed when nodes list is fetched/updated
+  useEffect(() => {
+    if (nodes.length > 0 && drillPath.length > 0) {
+      const refreshed = drillPath.map((item) => nodes.find((n) => n.id === item.id) || item);
+      const isDifferent = refreshed.some((item, i) => item !== drillPath[i]);
+      if (isDifferent) {
+        setDrillPath(refreshed);
+      }
+    }
+  }, [nodes]);
+
+  const currentDrillNode = useMemo<HierarchyNode | null>(() => {
+    if (drillPath.length > 0) {
+      return drillPath[drillPath.length - 1];
+    }
+    return userRootNode;
+  }, [drillPath, userRootNode]);
+
+  const currentLevelTargetRole = useMemo<Role | 'none'>(() => {
+    if (!currentDrillNode) return 'none';
+    const role = currentDrillNode.role;
+    if (
+      role === 'ROLE_MASTER_ADMIN' ||
+      role === 'ROLE_SUPERBANCA_MAESTRA' ||
+      role === 'superbanca'
+    ) {
+      return 'banca';
+    }
+    if (role === 'banca') {
+      const hasListeros = nodes.some(
+        (n) =>
+          n.role === 'listero' &&
+          (n.parent_id === currentDrillNode.id || isInSubtree(n.id, currentDrillNode.id))
+      );
+      return hasListeros ? 'listero' : 'agencia';
+    }
+    if (role === 'listero') {
+      return 'agencia';
+    }
+    return 'none';
+  }, [currentDrillNode, nodes, isInSubtree]);
+
+  const currentLevelChildrenNodes = useMemo<HierarchyNode[]>(() => {
+    if (!currentDrillNode) return [];
+
+    if (currentLevelTargetRole === 'none') {
+      return [currentDrillNode];
+    }
+
+    return nodes.filter((n) => {
+      if (n.role !== currentLevelTargetRole) return false;
+      return n.parent_id === currentDrillNode.id || isInSubtree(n.id, currentDrillNode.id);
+    });
+  }, [currentDrillNode, currentLevelTargetRole, nodes, isInSubtree]);
+
+  const currentLevelReportRows = useMemo<HierarchyReportRow[]>(() => {
+    if (!currentLevelChildrenNodes.length) return [];
+    const map = new Map<number, HierarchyReportRow>();
+    if (report?.by_node) {
+      for (const r of report.by_node) {
+        map.set(r.node_id, r);
+      }
+    }
+
+    const rows: HierarchyReportRow[] = currentLevelChildrenNodes.map((node) => {
+      const existing = map.get(node.id);
+      if (existing) return existing;
+      return {
+        node_id: node.id,
+        code: node.code,
+        name: node.name,
+        role: node.role,
+        commission_pct: node.commission_pct ?? 0,
+        razon_social: node.razon_social ?? null,
+        rif: node.rif ?? null,
+        direccion_fiscal: node.direccion_fiscal ?? null,
+        telefono_contacto: node.telefono_contacto ?? null,
+        tickets_sold: 0,
+        tickets_pending: 0,
+        tickets_won: 0,
+        tickets_paid: 0,
+        tickets_voided: 0,
+        gross_sales: 0,
+        commission_amount: 0,
+        prizes_generated: 0,
+        prizes_paid: 0,
+        prizes_unpaid: 0,
+        net_balance: 0,
+      };
+    });
+
+    return rows.sort((a, b) => b.gross_sales - a.gross_sales || a.name.localeCompare(b.name));
+  }, [currentLevelChildrenNodes, report]);
+
+  const currentLevelSummary = useMemo(() => {
+    return {
+      tickets_sold: currentLevelReportRows.reduce((acc, r) => acc + r.tickets_sold, 0),
+      tickets_pending: currentLevelReportRows.reduce((acc, r) => acc + r.tickets_pending, 0),
+      tickets_won: currentLevelReportRows.reduce((acc, r) => acc + r.tickets_won, 0),
+      tickets_paid: currentLevelReportRows.reduce((acc, r) => acc + r.tickets_paid, 0),
+      tickets_voided: currentLevelReportRows.reduce((acc, r) => acc + r.tickets_voided, 0),
+      gross_sales: currentLevelReportRows.reduce((acc, r) => acc + r.gross_sales, 0),
+      total_commission: currentLevelReportRows.reduce((acc, r) => acc + r.commission_amount, 0),
+      prizes_generated: currentLevelReportRows.reduce((acc, r) => acc + r.prizes_generated, 0),
+      prizes_paid: currentLevelReportRows.reduce((acc, r) => acc + r.prizes_paid, 0),
+      prizes_unpaid: currentLevelReportRows.reduce((acc, r) => acc + r.prizes_unpaid, 0),
+      net_profit: currentLevelReportRows.reduce((acc, r) => acc + r.net_balance, 0),
+    };
+  }, [currentLevelReportRows]);
+
+  const handleDrillDown = useCallback(
+    (nodeId: number) => {
+      const targetNode = nodes.find((n) => n.id === nodeId);
+      if (!targetNode || targetNode.role === 'agencia') return;
+
+      setDrillPath((prev) => {
+        if (prev.some((p) => p.id === targetNode.id)) return prev;
+        return [...prev, targetNode];
+      });
+
+      if (targetNode.role === 'banca') {
+        setReportBancaId(String(targetNode.id));
+        setReportListeroId('all');
+        setReportAgenciaId('all');
+      } else if (targetNode.role === 'listero') {
+        setReportListeroId(String(targetNode.id));
+        setReportAgenciaId('all');
+      }
+    },
+    [nodes]
+  );
+
+  const handleNavigateBreadcrumb = useCallback(
+    (index: number) => {
+      setDrillPath((prev) => {
+        if (index >= prev.length) return prev;
+        const newPath = prev.slice(0, index + 1);
+        const targetNode = newPath[newPath.length - 1];
+
+        if (targetNode) {
+          if (targetNode.role === 'banca') {
+            setReportBancaId(String(targetNode.id));
+            setReportListeroId('all');
+            setReportAgenciaId('all');
+          } else if (targetNode.role === 'listero') {
+            setReportListeroId(String(targetNode.id));
+            setReportAgenciaId('all');
+          } else {
+            setReportBancaId('all');
+            setReportListeroId('all');
+            setReportAgenciaId('all');
+          }
+        }
+
+        return newPath;
+      });
+    },
+    []
+  );
+
+  const handleGoBackOneLevel = useCallback(() => {
+    if (drillPath.length <= 1) return;
+    handleNavigateBreadcrumb(drillPath.length - 2);
+  }, [drillPath.length, handleNavigateBreadcrumb]);
+
+  const getRoleIcon = (role: Role) => {
+    switch (role) {
+      case 'ROLE_MASTER_ADMIN':
+      case 'ROLE_SUPERBANCA_MAESTRA':
+      case 'superbanca':
+        return <Building2 className="h-4 w-4 text-emerald-400 shrink-0" />;
+      case 'banca':
+        return <Landmark className="h-4 w-4 text-sky-400 shrink-0" />;
+      case 'listero':
+        return <Users className="h-4 w-4 text-amber-400 shrink-0" />;
+      case 'agencia':
+        return <Store className="h-4 w-4 text-purple-400 shrink-0" />;
+      default:
+        return <Layers className="h-4 w-4 text-slate-400 shrink-0" />;
+    }
+  };
+
   const resetHierarchyFilters = () => {
     setReportLevelFilter('all');
     setReportBancaId('all');
     setReportListeroId('all');
     setReportAgenciaId('all');
+    if (userRootNode) {
+      setDrillPath([userRootNode]);
+    }
   };
 
   const filteredReport = useMemo(() => {
     if (!report) return null;
-
-    const filteredByNode = report.by_node.filter((row) => {
-      if (activeHierarchyRootId !== null && !isInSubtree(row.node_id, activeHierarchyRootId)) {
-        return false;
-      }
-      if (reportLevelFilter !== 'all' && row.role !== reportLevelFilter) {
-        return false;
-      }
-      return true;
-    });
-
-    const summary = {
-      tickets_sold: filteredByNode.reduce((acc, r) => acc + r.tickets_sold, 0),
-      tickets_pending: filteredByNode.reduce((acc, r) => acc + r.tickets_pending, 0),
-      tickets_won: filteredByNode.reduce((acc, r) => acc + r.tickets_won, 0),
-      tickets_paid: filteredByNode.reduce((acc, r) => acc + r.tickets_paid, 0),
-      tickets_voided: filteredByNode.reduce((acc, r) => acc + r.tickets_voided, 0),
-      gross_sales: filteredByNode.reduce((acc, r) => acc + r.gross_sales, 0),
-      total_commission: filteredByNode.reduce((acc, r) => acc + r.commission_amount, 0),
-      prizes_generated: filteredByNode.reduce((acc, r) => acc + r.prizes_generated, 0),
-      prizes_paid: filteredByNode.reduce((acc, r) => acc + r.prizes_paid, 0),
-      prizes_unpaid: filteredByNode.reduce((acc, r) => acc + r.prizes_unpaid, 0),
-      net_profit: filteredByNode.reduce((acc, r) => acc + r.net_balance, 0),
-    };
-
     return {
       ...report,
-      summary,
-      by_node: filteredByNode,
+      summary: currentLevelSummary,
+      by_node: currentLevelReportRows,
     };
-  }, [report, activeHierarchyRootId, reportLevelFilter, isInSubtree]);
+  }, [report, currentLevelSummary, currentLevelReportRows]);
 
   const productBreakdownRows = useMemo<ProductReportRow[]>(() => {
     let base: ProductReportRow[] = [];
@@ -530,7 +725,27 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
       r.prizes_unpaid.toFixed(2),
       ...(permissions.rep_ver_utilidad ? [r.net_balance.toFixed(2)] : []),
     ]);
-    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const totalRow = [
+      csvCell('TOTAL'),
+      csvCell(`Consolidado (${filteredReport.by_node.length} registros)`),
+      csvCell(''),
+      csvCell(''),
+      csvCell(''),
+      csvCell(''),
+      csvCell(''),
+      '',
+      filteredReport.summary.tickets_sold,
+      filteredReport.summary.tickets_pending,
+      filteredReport.summary.tickets_won,
+      filteredReport.summary.tickets_paid,
+      filteredReport.summary.gross_sales.toFixed(2),
+      ...(permissions.rep_ver_comisiones ? [filteredReport.summary.total_commission.toFixed(2)] : []),
+      filteredReport.summary.prizes_generated.toFixed(2),
+      filteredReport.summary.prizes_paid.toFixed(2),
+      filteredReport.summary.prizes_unpaid.toFixed(2),
+      ...(permissions.rep_ver_utilidad ? [filteredReport.summary.net_profit.toFixed(2)] : []),
+    ];
+    const csv = [headers.join(','), ...rows.map((r) => r.join(',')), totalRow.join(',')].join('\n');
     const blob = new Blob([csv], {type: 'text/csv;charset=utf-8'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -663,38 +878,25 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
           {mode === 'banca' ? (
             <div className="flex flex-wrap items-center gap-2">
-              {activeSection === 'ventas_general' && (
-                <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141e28] p-0.5 text-xs">
-                  {(
-                    [
-                      {id: 'all', label: 'Toda la Red'},
-                      {id: 'banca', label: 'Solo Bancas'},
-                      {id: 'listero', label: 'Solo Listeros'},
-                      {id: 'agencia', label: 'Solo Agencias'},
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setReportLevelFilter(tab.id)}
-                      className={`rounded-md px-2.5 py-1 font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        reportLevelFilter === tab.id
-                          ? 'bg-[#283645] text-white'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
               <select
                 value={reportBancaId}
                 onChange={(e) => {
-                  setReportBancaId(e.target.value);
+                  const val = e.target.value;
+                  setReportBancaId(val);
                   setReportListeroId('all');
                   setReportAgenciaId('all');
+                  if (val === 'all') {
+                    if (userRootNode) setDrillPath([userRootNode]);
+                  } else {
+                    const bNode = nodes.find((n) => n.id === Number(val));
+                    if (bNode) {
+                      setDrillPath(
+                        userRootNode && userRootNode.id !== bNode.id
+                          ? [userRootNode, bNode]
+                          : [bNode]
+                      );
+                    }
+                  }
                 }}
                 className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
               >
@@ -709,8 +911,41 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
               <select
                 value={reportListeroId}
                 onChange={(e) => {
-                  setReportListeroId(e.target.value);
+                  const val = e.target.value;
+                  setReportListeroId(val);
                   setReportAgenciaId('all');
+                  if (val === 'all') {
+                    if (reportBancaId !== 'all') {
+                      const bNode = nodes.find((n) => n.id === Number(reportBancaId));
+                      if (bNode) {
+                        setDrillPath(
+                          userRootNode && userRootNode.id !== bNode.id
+                            ? [userRootNode, bNode]
+                            : [bNode]
+                        );
+                      }
+                    } else if (userRootNode) {
+                      setDrillPath([userRootNode]);
+                    }
+                  } else {
+                    const lNode = nodes.find((n) => n.id === Number(val));
+                    if (lNode) {
+                      const bNode = nodes.find((n) => n.id === lNode.parent_id);
+                      const path: HierarchyNode[] = [];
+                      if (
+                        userRootNode &&
+                        userRootNode.id !== lNode.id &&
+                        (!bNode || userRootNode.id !== bNode.id)
+                      ) {
+                        path.push(userRootNode);
+                      }
+                      if (bNode && (!userRootNode || bNode.id !== userRootNode.id)) {
+                        path.push(bNode);
+                      }
+                      path.push(lNode);
+                      setDrillPath(path);
+                    }
+                  }
                 }}
                 className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
               >
@@ -956,15 +1191,93 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
               </div>
 
               {mode === 'banca' && (
-                <div className="space-y-2">
+                <div className="space-y-3.5">
+                  {/* Breadcrumb Navigation Bar for Hierarchical Drill-down */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#101720] px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {drillPath.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={handleGoBackOneLevel}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.08] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/[0.15] hover:text-white"
+                          title="Volver al nivel anterior"
+                        >
+                          <ArrowLeft className="h-3.5 w-3.5" />
+                          <span>Volver</span>
+                        </button>
+                      )}
+
+                      <nav aria-label="Ruta de jerarquía" className="flex flex-wrap items-center gap-1 text-xs">
+                        {drillPath.map((node, index) => {
+                          const isLast = index === drillPath.length - 1;
+                          return (
+                            <React.Fragment key={node.id}>
+                              {index > 0 && (
+                                <ChevronRight className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleNavigateBreadcrumb(index)}
+                                disabled={isLast}
+                                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors ${
+                                  isLast
+                                    ? 'bg-emerald-500/15 text-emerald-300 font-semibold border border-emerald-500/30 cursor-default'
+                                    : 'text-slate-300 hover:bg-white/10 hover:text-white font-medium'
+                                }`}
+                              >
+                                {getRoleIcon(node.role)}
+                                <span className="truncate max-w-[150px] sm:max-w-[200px]">{node.name}</span>
+                                <span className="font-mono text-[10px] text-slate-400">({node.code})</span>
+                              </button>
+                            </React.Fragment>
+                          );
+                        })}
+                      </nav>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs text-slate-300">
+                        <span className="text-slate-400">Nivel activo:</span>
+                        <span className="font-semibold text-white">
+                          {currentLevelTargetRole === 'banca'
+                            ? 'Bancas'
+                            : currentLevelTargetRole === 'listero'
+                            ? 'Listeros'
+                            : currentLevelTargetRole === 'agencia'
+                            ? 'Agencias / Taquillas'
+                            : 'Taquilla'}
+                        </span>
+                        <span className="font-mono text-emerald-400 font-bold">
+                          ({filteredReport.by_node.length})
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+
                   <div className="flex items-center justify-between">
-                    <h3 className="font-display text-sm font-bold text-white">
-                      Consolidado por Estructura (Superbanca · Bancas · Listeros · Agencias)
-                    </h3>
+                    <div>
+                      <h3 className="font-display text-sm font-bold text-white">
+                        {currentLevelTargetRole === 'banca'
+                          ? 'Consolidado de Bancas'
+                          : currentLevelTargetRole === 'listero'
+                          ? `Consolidado de Listeros · ${currentDrillNode?.name || ''}`
+                          : currentLevelTargetRole === 'agencia'
+                          ? `Consolidado de Agencias y Taquillas · ${currentDrillNode?.name || ''}`
+                          : `Consolidado de Ventas · ${currentDrillNode?.name || ''}`}
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        {currentLevelTargetRole === 'banca'
+                          ? 'Haga clic en una banca para ver sus listeros asociados.'
+                          : currentLevelTargetRole === 'listero'
+                          ? 'Haga clic en un listero para ver sus agencias y taquillas.'
+                          : 'Nivel terminal de taquillas y puntos de venta.'}
+                      </p>
+                    </div>
                     <span className="font-mono text-xs text-slate-400 tabular-nums">
-                      {filteredReport.by_node.length} registros
+                      {filteredReport.by_node.length} {filteredReport.by_node.length === 1 ? 'cuenta' : 'cuentas'}
                     </span>
                   </div>
+
                   <div className="glass-surface overflow-x-auto rounded-xl border border-white/10">
                     <table className="w-full text-left text-xs">
                       <thead className="border-b border-white/10 bg-white/[0.04] font-semibold text-slate-300">
@@ -996,72 +1309,162 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                               }
                               className="px-4 py-8 text-center font-sans text-slate-400"
                             >
-                              No hay registros para la jerarquía seleccionada.
+                              No hay cuentas registradas en este nivel para la jerarquía seleccionada.
                             </td>
                           </tr>
                         ) : (
-                          filteredReport.by_node.map((row) => (
-                            <tr key={row.node_id} className="transition-colors hover:bg-white/[0.03]">
-                              <td className="px-4 py-3.5 font-sans">
-                                <div className="font-semibold text-white">{row.name}</div>
-                                <div className="text-[11px] text-slate-400">
-                                  {row.code} · {ROLE_LABELS[row.role]} ({row.commission_pct}%)
-                                </div>
-                              </td>
-                              <td className="px-4 py-3.5 font-sans text-xs">
-                                {row.razon_social || row.rif || row.telefono_contacto ? (
-                                  <div className="space-y-0.5 max-w-[190px]">
-                                    {row.razon_social && (
-                                      <div className="truncate font-medium text-slate-200" title={row.razon_social}>
-                                        {row.razon_social}
+                          filteredReport.by_node.map((row) => {
+                            const isDrillable = row.role === 'banca' || row.role === 'listero';
+                            return (
+                              <tr
+                                key={row.node_id}
+                                onClick={() => {
+                                  if (isDrillable) handleDrillDown(row.node_id);
+                                }}
+                                className={`transition-colors ${
+                                  isDrillable
+                                    ? 'cursor-pointer hover:bg-emerald-500/[0.08] group'
+                                    : 'hover:bg-white/[0.03]'
+                                }`}
+                              >
+                                <td className="px-4 py-3.5 font-sans">
+                                  <div className="flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {getRoleIcon(row.role)}
+                                      <div className="min-w-0">
+                                        <div
+                                          className={`font-semibold text-white truncate ${
+                                            isDrillable ? 'group-hover:text-emerald-300' : ''
+                                          }`}
+                                        >
+                                          {row.name}
+                                        </div>
+                                        <div className="text-[11px] text-slate-400">
+                                          {row.code} · {ROLE_LABELS[row.role]} ({row.commission_pct}%)
+                                        </div>
                                       </div>
-                                    )}
-                                    <div className="font-mono text-[11px] text-slate-400">
-                                      {[row.rif ? `RIF: ${row.rif}` : null, row.telefono_contacto]
-                                        .filter(Boolean)
-                                        .join(' · ')}
                                     </div>
+                                    {isDrillable ? (
+                                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 group-hover:bg-emerald-500/25 group-hover:border-emerald-400/60 shrink-0">
+                                        {row.role === 'banca' ? 'Ver Listeros' : 'Ver Agencias'}
+                                        <ChevronRight className="h-3 w-3" />
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-slate-400 shrink-0">
+                                        Taquilla
+                                      </span>
+                                    )}
                                   </div>
-                                ) : (
-                                  <span className="text-slate-500">—</span>
+                                </td>
+                                <td className="px-4 py-3.5 font-sans text-xs">
+                                  {row.razon_social || row.rif || row.telefono_contacto ? (
+                                    <div className="space-y-0.5 max-w-[190px]">
+                                      {row.razon_social && (
+                                        <div className="truncate font-medium text-slate-200" title={row.razon_social}>
+                                          {row.razon_social}
+                                        </div>
+                                      )}
+                                      <div className="font-mono text-[11px] text-slate-400">
+                                        {[row.rif ? `RIF: ${row.rif}` : null, row.telefono_contacto]
+                                          .filter(Boolean)
+                                          .join(' · ')}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-500">—</span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3.5 text-right text-slate-200">
+                                  {row.tickets_sold}
+                                </td>
+                                <td className="px-4 py-3.5 text-right text-amber-300">
+                                  {row.tickets_pending}
+                                </td>
+                                <td className="px-4 py-3.5 text-right text-emerald-300">
+                                  {row.tickets_won}
+                                </td>
+                                <td className="px-4 py-3.5 text-right text-slate-200">
+                                  {row.tickets_paid}
+                                </td>
+                                <td className="px-4 py-3.5 text-right font-semibold text-white">
+                                  {formatMoney(row.gross_sales)}
+                                </td>
+                                {permissions.rep_ver_comisiones && (
+                                  <td className="px-4 py-3.5 text-right text-slate-300">
+                                    {formatMoney(row.commission_amount)}
+                                  </td>
                                 )}
-                              </td>
-                              <td className="px-4 py-3.5 text-right text-slate-200">
-                                {row.tickets_sold}
-                              </td>
-                              <td className="px-4 py-3.5 text-right text-amber-300">
-                                {row.tickets_pending}
-                              </td>
-                              <td className="px-4 py-3.5 text-right text-emerald-300">
-                                {row.tickets_won}
-                              </td>
-                              <td className="px-4 py-3.5 text-right text-slate-200">
-                                {row.tickets_paid}
-                              </td>
-                              <td className="px-4 py-3.5 text-right font-semibold text-white">
-                                {formatMoney(row.gross_sales)}
-                              </td>
-                              {permissions.rep_ver_comisiones && (
-                                <td className="px-4 py-3.5 text-right text-slate-300">
-                                  {formatMoney(row.commission_amount)}
+                                <td className="px-4 py-3.5 text-right text-amber-300">
+                                  {formatMoney(row.prizes_generated)}
                                 </td>
-                              )}
-                              <td className="px-4 py-3.5 text-right text-amber-300">
-                                {formatMoney(row.prizes_generated)}
-                              </td>
-                              {permissions.rep_ver_utilidad && (
-                                <td
-                                  className={`px-4 py-3.5 text-right font-bold ${
-                                    row.net_balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
-                                  }`}
-                                >
-                                  {formatMoney(row.net_balance)}
-                                </td>
-                              )}
-                            </tr>
-                          ))
+                                {permissions.rep_ver_utilidad && (
+                                  <td
+                                    className={`px-4 py-3.5 text-right font-bold ${
+                                      row.net_balance >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                                    }`}
+                                  >
+                                    {formatMoney(row.net_balance)}
+                                  </td>
+                                )}
+                              </tr>
+                            );
+                          })
                         )}
                       </tbody>
+                      {filteredReport.by_node.length > 0 && (
+                        <tfoot className="border-t-2 border-white/20 bg-white/[0.05] font-mono font-bold tabular-nums text-white">
+                          <tr>
+                            <td colSpan={2} className="px-4 py-3.5 font-sans text-xs uppercase tracking-wider text-slate-300">
+                              <div className="flex items-center gap-1.5">
+                                <Layers className="h-4 w-4 text-emerald-400" />
+                                <span>
+                                  Total Consolidado ({filteredReport.by_node.length}{' '}
+                                  {currentLevelTargetRole === 'banca'
+                                    ? 'Bancas'
+                                    : currentLevelTargetRole === 'listero'
+                                    ? 'Listeros'
+                                    : 'Agencias'}
+                                  )
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 text-right text-slate-200">
+                              {filteredReport.summary.tickets_sold}
+                            </td>
+                            <td className="px-4 py-3.5 text-right text-amber-300">
+                              {filteredReport.summary.tickets_pending}
+                            </td>
+                            <td className="px-4 py-3.5 text-right text-emerald-300">
+                              {filteredReport.summary.tickets_won}
+                            </td>
+                            <td className="px-4 py-3.5 text-right text-slate-200">
+                              {filteredReport.summary.tickets_paid}
+                            </td>
+                            <td className="px-4 py-3.5 text-right text-white">
+                              {formatMoney(filteredReport.summary.gross_sales)}
+                            </td>
+                            {permissions.rep_ver_comisiones && (
+                              <td className="px-4 py-3.5 text-right text-slate-300">
+                                {formatMoney(filteredReport.summary.total_commission)}
+                              </td>
+                            )}
+                            <td className="px-4 py-3.5 text-right text-amber-300">
+                              {formatMoney(filteredReport.summary.prizes_generated)}
+                            </td>
+                            {permissions.rep_ver_utilidad && (
+                              <td
+                                className={`px-4 py-3.5 text-right ${
+                                  filteredReport.summary.net_profit >= 0
+                                    ? 'text-emerald-300'
+                                    : 'text-rose-400'
+                                }`}
+                              >
+                                {formatMoney(filteredReport.summary.net_profit)}
+                              </td>
+                            )}
+                          </tr>
+                        </tfoot>
+                      )}
                     </table>
                   </div>
                 </div>
@@ -1074,7 +1477,8 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                     MHplay · Reporte General de Ventas y Estructura Fiscal
                   </h1>
                   <p className="text-xs text-slate-600">
-                    Período: {fromDate} al {toDate} · Alcance: {activeHierarchyLabel}
+                    Período: {fromDate} al {toDate} · Nivel:{' '}
+                    {drillPath.length > 0 ? drillPath.map((n) => n.name).join(' > ') : activeHierarchyLabel}
                   </p>
                 </div>
 
@@ -1149,6 +1553,24 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
                       </tr>
                     ))}
                   </tbody>
+                  {filteredReport.by_node.length > 0 && (
+                    <tfoot className="border-t-2 border-slate-700 bg-slate-100 font-bold">
+                      <tr>
+                        <td colSpan={3} className="p-1.5 uppercase">
+                          Total Consolidado ({filteredReport.by_node.length} registros)
+                        </td>
+                        <td className="p-1.5 text-right font-mono">{filteredReport.summary.tickets_sold}</td>
+                        <td className="p-1.5 text-right font-mono">{formatMoney(filteredReport.summary.gross_sales)}</td>
+                        {permissions.rep_ver_comisiones && (
+                          <td className="p-1.5 text-right font-mono">{formatMoney(filteredReport.summary.total_commission)}</td>
+                        )}
+                        <td className="p-1.5 text-right font-mono">{formatMoney(filteredReport.summary.prizes_generated)}</td>
+                        {permissions.rep_ver_utilidad && (
+                          <td className="p-1.5 text-right font-mono">{formatMoney(filteredReport.summary.net_profit)}</td>
+                        )}
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
             </div>
