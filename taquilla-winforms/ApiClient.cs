@@ -15,14 +15,16 @@ namespace MHplayTaquilla
         private string _baseUrl;
         private string _supabaseApiKey;
         private string _authToken;
+        private string _deviceId;
 
-        public ApiClient(string baseUrl, string supabaseApiKey = null)
+        public ApiClient(string baseUrl, string supabaseApiKey = null, string deviceId = null)
         {
             _json = new JavaScriptSerializer();
             _json.MaxJsonLength = int.MaxValue;
             _supabaseApiKey = string.IsNullOrWhiteSpace(supabaseApiKey)
                 ? LocalConfig.DefaultSupabaseKey
                 : supabaseApiKey.Trim();
+            _deviceId = (deviceId ?? "").Trim();
             SetBaseUrl(baseUrl);
         }
 
@@ -370,6 +372,7 @@ namespace MHplayTaquilla
                 payload["p_username"] = (username ?? "").Trim();
                 payload["p_password"] = password ?? "";
                 payload["p_portal"] = null;
+                payload["p_device_id"] = string.IsNullOrEmpty(_deviceId) ? null : _deviceId;
                 res = await RpcAsync<LoginEnvelope>("mhplay_login", payload);
             }
             else
@@ -378,6 +381,10 @@ namespace MHplayTaquilla
                 payload["username"] = (username ?? "").Trim();
                 payload["password"] = password ?? "";
                 payload["portal"] = "taquilla";
+                if (!string.IsNullOrEmpty(_deviceId))
+                {
+                    payload["device_id"] = _deviceId;
+                }
                 res = await SendAsync<LoginEnvelope>("POST", "/api/auth/login", payload);
             }
 

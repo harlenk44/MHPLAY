@@ -132,7 +132,6 @@ namespace MHplayTaquilla
         private Label _lblTotalBanner;
         private Label _lblJugadasCount;
         private DataGridView _gridSlip;
-        private Label _lblPotentialPrize;
         private Label _lblPosFeedback;
         private Button _btnSellPrint;
 
@@ -951,11 +950,11 @@ namespace MHplayTaquilla
                 _lblJugadasCount.Left = Math.Max(180, _bannerTotal.ClientSize.Width - _lblJugadasCount.Width - 14);
             };
 
-            // Footer with feedback, prize, Sell CTA
+            // Footer with feedback and Sell CTA
             Panel slipFooter = new Panel
             {
                 Dock = DockStyle.Bottom,
-                Height = 118,
+                Height = 94,
                 BackColor = Color.FromArgb(18, 21, 33),
                 Padding = new Padding(6)
             };
@@ -971,17 +970,6 @@ namespace MHplayTaquilla
                 Text = ""
             };
             slipFooter.Controls.Add(_lblPosFeedback);
-
-            _lblPotentialPrize = new Label
-            {
-                Location = new Point(6, 40),
-                Size = new Size(slipFooter.ClientSize.Width - 12, 22),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Font = Theme.FontSmall,
-                ForeColor = Theme.TextSecondary,
-                Text = "Premio maximo posible: Bs. 0,00"
-            };
-            slipFooter.Controls.Add(_lblPotentialPrize);
 
             _btnSellPrint = Theme.CreatePrimaryButton("Vender e Imprimir (F2)", 44);
             _btnSellPrint.Dock = DockStyle.Bottom;
@@ -3095,13 +3083,11 @@ namespace MHplayTaquilla
         {
             _gridSlip.Rows.Clear();
             double total = 0;
-            double maxPrize = 0;
             string curr = (_cmbCurrency.SelectedItem != null) ? _cmbCurrency.SelectedItem.ToString() : "Bs.";
 
             foreach (DraftPlay p in _plays)
             {
                 total += p.Amount;
-                maxPrize += p.Amount * p.PayoutMultiplier;
                 bool isSpecialType = (p.Selections != null && p.Selections.Count > 1) ||
                                      (!string.IsNullOrWhiteSpace(p.GameTypeCode) && !string.Equals(p.GameTypeCode, "ANIMALITOS", StringComparison.OrdinalIgnoreCase));
                 string tag = string.Equals(p.GameTypeCode, "TRIPLETAS", StringComparison.OrdinalIgnoreCase)
@@ -3120,7 +3106,6 @@ namespace MHplayTaquilla
 
             _lblTotalBanner.Text = "TOTAL: " + FormatHelpers.FormatMoney(total, curr);
             _lblJugadasCount.Text = "JUGADAS: " + _plays.Count;
-            _lblPotentialPrize.Text = "Premio maximo posible: " + FormatHelpers.FormatMoney(maxPrize, curr);
             _btnSellPrint.Enabled = _plays.Count > 0;
         }
 

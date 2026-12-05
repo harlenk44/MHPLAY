@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 
 namespace MHplayTaquilla
 {
@@ -232,6 +233,7 @@ namespace MHplayTaquilla
         public string PrinterName { get; set; }
         public bool UseRawEscPos { get; set; }
         public string LastUsername { get; set; }
+        public string DeviceId { get; set; }
 
         public LocalConfig()
         {
@@ -240,6 +242,7 @@ namespace MHplayTaquilla
             PrinterName = "";
             UseRawEscPos = true;
             LastUsername = "";
+            DeviceId = "";
         }
 
         private static string ConfigPath
@@ -272,6 +275,8 @@ namespace MHplayTaquilla
                         cfg.UseRawEscPos = !val.Equals("false", StringComparison.OrdinalIgnoreCase) && val != "0";
                     else if (key.Equals("LastUsername", StringComparison.OrdinalIgnoreCase))
                         cfg.LastUsername = val;
+                    else if (key.Equals("DeviceId", StringComparison.OrdinalIgnoreCase))
+                        cfg.DeviceId = val;
                 }
             }
             catch
@@ -279,6 +284,31 @@ namespace MHplayTaquilla
                 // Ignore read errors, use defaults
             }
             return cfg;
+        }
+
+        public string EnsureDeviceId()
+        {
+            if (!string.IsNullOrWhiteSpace(DeviceId))
+            {
+                return DeviceId.Trim();
+            }
+            string machine = (Environment.MachineName ?? "PC").Trim().ToLowerInvariant();
+            var sb = new StringBuilder();
+            foreach (char ch in machine)
+            {
+                if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
+                {
+                    sb.Append(ch);
+                }
+            }
+            string cleanMachine = sb.Length > 0 ? sb.ToString() : "pc";
+            if (cleanMachine.Length > 12)
+            {
+                cleanMachine = cleanMachine.Substring(0, 12);
+            }
+            DeviceId = "win-" + cleanMachine + "-" + Guid.NewGuid().ToString("N").Substring(0, 10);
+            Save();
+            return DeviceId;
         }
 
         public void Save()
@@ -292,7 +322,8 @@ namespace MHplayTaquilla
                     "SupabaseApiKey=" + (string.IsNullOrEmpty(SupabaseApiKey) ? DefaultSupabaseKey : SupabaseApiKey),
                     "PrinterName=" + (PrinterName ?? ""),
                     "UseRawEscPos=" + (UseRawEscPos ? "true" : "false"),
-                    "LastUsername=" + (LastUsername ?? "")
+                    "LastUsername=" + (LastUsername ?? ""),
+                    "DeviceId=" + (DeviceId ?? "")
                 };
                 File.WriteAllLines(ConfigPath, lines);
             }

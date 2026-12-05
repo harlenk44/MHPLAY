@@ -159,7 +159,8 @@ namespace MHplayTaquilla
 
             try
             {
-                var client = new ApiClient(serverUrl, _config.SupabaseApiKey);
+                string deviceId = _config.EnsureDeviceId();
+                var client = new ApiClient(serverUrl, _config.SupabaseApiKey, deviceId);
                 HierarchyNode node = await client.LoginAsync(user, pass);
 
                 _config.ServerUrl = client.ConfiguredBaseUrl;
