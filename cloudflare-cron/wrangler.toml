@@ -5,6 +5,9 @@ compatibility_date = "2026-01-15"
 [triggers]
 crons = ["* * * * *"]
 
+[observability]
+enabled = true
+
 # Configurar secretos antes de desplegar:
 # npx wrangler secret put SUPABASE_URL
 # npx wrangler secret put SUPABASE_PUBLISHABLE_KEY
