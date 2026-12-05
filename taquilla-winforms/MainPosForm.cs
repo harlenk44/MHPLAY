@@ -1581,8 +1581,22 @@ namespace MHplayTaquilla
 
                 List<LotteryProduct> allProds = await _api.GetProductsAsync();
                 _products = allProds.FindAll(delegate(LotteryProduct p) { return p.active == 1; });
-                _topes = await _api.GetTopesAsync();
-                _printerSettings = await _api.GetPrinterSettingsAsync();
+                try
+                {
+                    _topes = await _api.GetTopesAsync();
+                }
+                catch
+                {
+                    _topes = new List<TopeJugada>();
+                }
+                try
+                {
+                    _printerSettings = await _api.GetPrinterSettingsAsync();
+                }
+                catch
+                {
+                    _printerSettings = new ServerPrinterSettings();
+                }
                 try
                 {
                     Dictionary<string, bool> perms = await _api.GetMyPermissionsAsync();

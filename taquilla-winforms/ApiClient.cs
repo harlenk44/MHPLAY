@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -215,7 +217,33 @@ namespace MHplayTaquilla
             return SendAsync<T>("POST", "/rest/v1/rpc/" + rpcName, body ?? new Dictionary<string, object>());
         }
 
+        private Task<string> SendRawAsync(string method, string path, object body)
+        {
+            return Task.Factory.StartNew<string>(delegate
+            {
+                return SendSyncRaw(method, path, body, true);
+            });
+        }
+
+        private Task<string> RpcRawAsync(string rpcName, object body)
+        {
+            return SendRawAsync("POST", "/rest/v1/rpc/" + rpcName, body ?? new Dictionary<string, object>());
+        }
+
         private T SendSyncInternal<T>(string method, string path, object body, bool allowHttpsUpgradeRetry)
+        {
+            string text = SendSyncRaw(method, path, body, allowHttpsUpgradeRetry);
+            try
+            {
+                return _json.Deserialize<T>(text);
+            }
+            catch (Exception ex)
+            {
+                throw new Exception("Respuesta JSON inesperada en " + path + " (HTTP 200): " + ex.Message);
+            }
+        }
+
+        private string SendSyncRaw(string method, string path, object body, bool allowHttpsUpgradeRetry)
         {
             string url = _baseUrl + path;
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
@@ -270,7 +298,7 @@ namespace MHplayTaquilla
                             loc.IndexOf("accounts.google", StringComparison.OrdinalIgnoreCase) < 0)
                         {
                             _baseUrl = "https://" + _baseUrl.Substring(7);
-                            return SendSyncInternal<T>(method, path, body, false);
+                            return SendSyncRaw(method, path, body, false);
                         }
 
                         if (loc.IndexOf("__cookie_check", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -295,14 +323,7 @@ namespace MHplayTaquilla
                         {
                             throw new Exception("La URL respondio HTML en vez de JSON (HTTP " + code + "). Usa tu URL de Supabase.");
                         }
-                        try
-                        {
-                            return _json.Deserialize<T>(text);
-                        }
-                        catch
-                        {
-                            throw new Exception("Respuesta JSON inesperada del servidor (HTTP " + code + ").");
-                        }
+                        return text;
                     }
                 }
             }
@@ -323,7 +344,7 @@ namespace MHplayTaquilla
                             loc.IndexOf("accounts.google", StringComparison.OrdinalIgnoreCase) < 0)
                         {
                             _baseUrl = "https://" + _baseUrl.Substring(7);
-                            return SendSyncInternal<T>(method, path, body, false);
+                            return SendSyncRaw(method, path, body, false);
                         }
                     }
 
@@ -435,19 +456,218 @@ namespace MHplayTaquilla
             return null;
         }
 
+        private static string GetStr(IDictionary<string, object> dict, string key, string fallback = null)
+        {
+            object v;
+            if (dict == null || !dict.TryGetValue(key, out v) || v == null) return fallback;
+            return Convert.ToString(v, CultureInfo.InvariantCulture);
+        }
+
+        private static int GetInt(IDictionary<string, object> dict, string key, int fallback = 0)
+        {
+            object v;
+            if (dict == null || !dict.TryGetValue(key, out v) || v == null) return fallback;
+            if (v is bool) return ((bool)v) ? 1 : 0;
+            try { return Convert.ToInt32(Convert.ToDouble(v, CultureInfo.InvariantCulture)); }
+            catch { return fallback; }
+        }
+
+        private static int? GetNullableInt(IDictionary<string, object> dict, string key)
+        {
+            object v;
+            if (dict == null || !dict.TryGetValue(key, out v) || v == null) return null;
+            try { return Convert.ToInt32(Convert.ToDouble(v, CultureInfo.InvariantCulture)); }
+            catch { return null; }
+        }
+
+        private static double GetDouble(IDictionary<string, object> dict, string key, double fallback = 0)
+        {
+            object v;
+            if (dict == null || !dict.TryGetValue(key, out v) || v == null) return fallback;
+            try { return Convert.ToDouble(v, CultureInfo.InvariantCulture); }
+            catch { return fallback; }
+        }
+
+        private static bool GetBool(IDictionary<string, object> dict, string key, bool fallback = false)
+        {
+            object v;
+            if (dict == null || !dict.TryGetValue(key, out v) || v == null) return fallback;
+            if (v is bool) return (bool)v;
+            if (v is int || v is long || v is double || v is decimal)
+            {
+                try { return Convert.ToDouble(v, CultureInfo.InvariantCulture) != 0; }
+                catch { return fallback; }
+            }
+            string s = Convert.ToString(v, CultureInfo.InvariantCulture);
+            return s.Equals("true", StringComparison.OrdinalIgnoreCase) || s == "1";
+        }
+
         public async Task<List<LotteryProduct>> GetProductsAsync()
         {
-            ProductsEnvelope res = IsSupabaseMode
-                ? await RpcAsync<ProductsEnvelope>("mhplay_get_products", null)
-                : await SendAsync<ProductsEnvelope>("GET", "/api/products", null);
-            return (res != null && res.products != null) ? res.products : new List<LotteryProduct>();
+            string raw = IsSupabaseMode
+                ? await RpcRawAsync("mhplay_get_products", null)
+                : await SendRawAsync("GET", "/api/products", null);
+            try
+            {
+                ProductsEnvelope res = _json.Deserialize<ProductsEnvelope>(raw);
+                if (res != null && res.products != null)
+                {
+                    return res.products;
+                }
+            }
+            catch
+            {
+                // Fallback to null-safe dynamic parsing below
+            }
+
+            object rootObj = _json.DeserializeObject(raw);
+            IEnumerable items = null;
+            var rootDict = rootObj as IDictionary<string, object>;
+            if (rootDict != null)
+            {
+                object pObj;
+                if (rootDict.TryGetValue("products", out pObj))
+                {
+                    items = pObj as IEnumerable;
+                }
+            }
+            else if (rootObj is IEnumerable && !(rootObj is string))
+            {
+                items = rootObj as IEnumerable;
+            }
+
+            var list = new List<LotteryProduct>();
+            if (items == null) return list;
+
+            foreach (object item in items)
+            {
+                var d = item as IDictionary<string, object>;
+                if (d == null) continue;
+
+                var p = new LotteryProduct();
+                p.id = GetInt(d, "id", 0);
+                p.code = GetStr(d, "code", GetStr(d, "codigo", ""));
+                p.name = GetStr(d, "name", GetStr(d, "nombre", ""));
+                p.payout_multiplier = GetDouble(d, "payout_multiplier", GetDouble(d, "multiplicador", 30));
+                p.animal_set = GetStr(d, "animal_set", GetStr(d, "conjunto_animales", "loto_activo_38"));
+                p.close_minutes_before = GetInt(d, "close_minutes_before", GetInt(d, "minutos_cierre", 5));
+                p.min_bet = GetDouble(d, "min_bet", GetDouble(d, "apuesta_min", 1));
+                p.max_bet = GetDouble(d, "max_bet", GetDouble(d, "apuesta_max", 5000));
+                p.currency = GetStr(d, "currency", GetStr(d, "moneda", "Bs."));
+                p.active = d.ContainsKey("active") ? GetInt(d, "active", 1) : (GetBool(d, "activo", true) ? 1 : 0);
+                p.is_default = d.ContainsKey("is_default") ? GetInt(d, "is_default", 0) : (GetBool(d, "es_default", false) ? 1 : 0);
+                p.tipo_juego_id = GetNullableInt(d, "tipo_juego_id");
+                p.game_type_code = GetStr(d, "game_type_code", null);
+                p.game_type_name = GetStr(d, "game_type_name", null);
+                p.selecciones_por_jugada = Math.Max(1, GetInt(d, "selecciones_por_jugada", 1));
+                p.orden_importa = GetBool(d, "orden_importa", false);
+                p.permite_repetidos = GetBool(d, "permite_repetidos", false);
+                p.formato_numero = GetStr(d, "formato_numero", null);
+                p.modo_evaluacion = GetStr(d, "modo_evaluacion", "exacto");
+                p.comision_base_pct = GetDouble(d, "comision_base_pct", 15);
+                p.cupo_base_max = GetDouble(d, "cupo_base_max", p.max_bet);
+                p.producto_referencia_id = GetNullableInt(d, "producto_referencia_id");
+                p.producto_referencia_nombre = GetStr(d, "producto_referencia_nombre", null);
+
+                object animalsObj = null;
+                if (!d.TryGetValue("animals", out animalsObj)) d.TryGetValue("animales_json", out animalsObj);
+                var animalsEnum = animalsObj as IEnumerable;
+                if (animalsEnum != null && !(animalsObj is string))
+                {
+                    foreach (object ao in animalsEnum)
+                    {
+                        var ad = ao as IDictionary<string, object>;
+                        if (ad == null) continue;
+                        var ae = new AnimalitoEntry();
+                        ae.number = GetStr(ad, "number", "");
+                        ae.name = GetStr(ad, "name", "");
+                        object multObj;
+                        if (ad.TryGetValue("multiplier", out multObj) && multObj != null)
+                        {
+                            try { ae.multiplier = Convert.ToDouble(multObj, CultureInfo.InvariantCulture); }
+                            catch { ae.multiplier = null; }
+                        }
+                        p.animals.Add(ae);
+                    }
+                }
+
+                object timesObj = null;
+                if (!d.TryGetValue("draw_times", out timesObj)) d.TryGetValue("horarios_json", out timesObj);
+                var timesEnum = timesObj as IEnumerable;
+                if (timesEnum != null && !(timesObj is string))
+                {
+                    foreach (object to in timesEnum)
+                    {
+                        if (to != null) p.draw_times.Add(Convert.ToString(to, CultureInfo.InvariantCulture));
+                    }
+                }
+
+                if (p.id > 0) list.Add(p);
+            }
+            return list;
         }
 
         public async Task<List<TopeJugada>> GetTopesAsync()
         {
             if (!IsSupabaseMode) return new List<TopeJugada>();
-            TopesListEnvelope res = await RpcAsync<TopesListEnvelope>("mhplay_get_topes", null);
-            return (res != null && res.topes != null) ? res.topes : new List<TopeJugada>();
+            string raw = await RpcRawAsync("mhplay_get_topes", null);
+            try
+            {
+                TopesListEnvelope res = _json.Deserialize<TopesListEnvelope>(raw);
+                if (res != null && res.topes != null)
+                {
+                    return res.topes;
+                }
+            }
+            catch
+            {
+                // Fallback to null-safe dynamic parsing below
+            }
+
+            object rootObj = _json.DeserializeObject(raw);
+            IEnumerable items = null;
+            var rootDict = rootObj as IDictionary<string, object>;
+            if (rootDict != null)
+            {
+                object tObj;
+                if (rootDict.TryGetValue("topes", out tObj))
+                {
+                    items = tObj as IEnumerable;
+                }
+            }
+            else if (rootObj is IEnumerable && !(rootObj is string))
+            {
+                items = rootObj as IEnumerable;
+            }
+
+            var list = new List<TopeJugada>();
+            if (items == null) return list;
+
+            foreach (object item in items)
+            {
+                var d = item as IDictionary<string, object>;
+                if (d == null) continue;
+                var tj = new TopeJugada();
+                tj.id = GetInt(d, "id", 0);
+                tj.nodo_id = GetNullableInt(d, "nodo_id");
+                tj.nodo_nombre = GetStr(d, "nodo_nombre", null);
+                tj.nodo_rol = GetStr(d, "nodo_rol", null);
+                tj.producto_id = GetNullableInt(d, "producto_id");
+                tj.producto_nombre = GetStr(d, "producto_nombre", null);
+                tj.numero_animal = GetStr(d, "numero_animal", null);
+                tj.moneda = GetStr(d, "moneda", "BOLIVARES");
+                tj.porcentaje = GetDouble(d, "porcentaje", 0);
+                tj.participa = GetDouble(d, "participa", 0);
+                tj.limite_minimo = GetDouble(d, "limite_minimo", 0);
+                tj.venta_fraccion = GetDouble(d, "venta_fraccion", 0);
+                tj.monto_maximo = GetDouble(d, "monto_maximo", 0);
+                tj.limite_tiempo = GetDouble(d, "limite_tiempo", 0);
+                tj.limite_final = GetDouble(d, "limite_final", 0);
+                tj.limite_terminal = GetDouble(d, "limite_terminal", 0);
+                tj.activo = GetBool(d, "activo", true);
+                list.Add(tj);
+            }
+            return list;
         }
 
         public async Task<Dictionary<string, bool>> GetMyPermissionsAsync()
@@ -648,10 +868,49 @@ namespace MHplayTaquilla
 
         public async Task<ServerPrinterSettings> GetPrinterSettingsAsync()
         {
-            PrinterEnvelope res = IsSupabaseMode
-                ? await RpcAsync<PrinterEnvelope>("mhplay_get_printer_settings", null)
-                : await SendAsync<PrinterEnvelope>("GET", "/api/settings/printer", null);
-            return (res != null && res.settings != null) ? res.settings : new ServerPrinterSettings();
+            string raw = IsSupabaseMode
+                ? await RpcRawAsync("mhplay_get_printer_settings", null)
+                : await SendRawAsync("GET", "/api/settings/printer", null);
+            try
+            {
+                PrinterEnvelope res = _json.Deserialize<PrinterEnvelope>(raw);
+                if (res != null && res.settings != null)
+                {
+                    return res.settings;
+                }
+            }
+            catch
+            {
+                // Fallback to null-safe dynamic parsing below
+            }
+
+            var rootDict = _json.DeserializeObject(raw) as IDictionary<string, object>;
+            IDictionary<string, object> sDict = null;
+            if (rootDict != null)
+            {
+                object sObj;
+                if (rootDict.TryGetValue("settings", out sObj))
+                {
+                    sDict = sObj as IDictionary<string, object>;
+                }
+                else
+                {
+                    sDict = rootDict;
+                }
+            }
+            var settings = new ServerPrinterSettings();
+            if (sDict != null)
+            {
+                settings.node_id = GetInt(sDict, "node_id", 0);
+                settings.paper_width = GetStr(sDict, "paper_width", "58mm") ?? "58mm";
+                settings.header_title = GetStr(sDict, "header_title", "MHPLAY TAQUILLA");
+                settings.header_subtitle = GetStr(sDict, "header_subtitle", "Taquilla Oficial de Animalitos");
+                settings.footer_note = GetStr(sDict, "footer_note", "Conserve su ticket. Valido por 3 dias.");
+                settings.auto_print = GetInt(sDict, "auto_print", 1);
+                settings.show_qr = GetInt(sDict, "show_qr", 1);
+                settings.copies = Math.Max(1, GetInt(sDict, "copies", 1));
+            }
+            return settings;
         }
 
         public async Task<ServerPrinterSettings> SavePrinterSettingsAsync(ServerPrinterSettings s)
