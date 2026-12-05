@@ -1007,7 +1007,9 @@ export async function fetchExternalDrawSource(params: {
   try {
     const headers: Record<string, string> = {
       Accept: 'application/json, text/html, */*',
-      'User-Agent': 'MHplay-ResultSync/2.0',
+      'User-Agent': 'MHplay-ResultSync/2.1',
+      'Cache-Control': 'no-cache, no-store, max-age=0',
+      Pragma: 'no-cache',
     };
     if (params.api_token && params.api_token.trim()) {
       headers.Authorization = `Bearer ${params.api_token.trim()}`;
@@ -1022,7 +1024,14 @@ export async function fetchExternalDrawSource(params: {
       body = `fecha=${encodeURIComponent(targetDate)}`;
     }
 
-    const resp = await fetch(effectiveUrl.toString(), {
+    // TuAzar (Cloudflare) ignora Cache-Control: no-cache y devuelve cf-cache-status: HIT;
+    // un query param dinámico en GET fuerza cf-cache-status: MISS y HTML fresco del origen.
+    const requestUrl = new URL(effectiveUrl.toString());
+    if (method === 'GET' && (isTuAzar || isLoteriaDeHoy)) {
+      requestUrl.searchParams.set('_ts', String(Date.now()));
+    }
+
+    const resp = await fetch(requestUrl.toString(), {
       method,
       headers,
       body,

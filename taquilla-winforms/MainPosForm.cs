@@ -241,10 +241,9 @@ namespace MHplayTaquilla
             };
             topBar.Controls.Add(lblBrand);
 
-            double displayCupo = _user.cupo_animalitos > 0 ? _user.cupo_animalitos : _user.max_bet_limit;
             _lblAgency = new Label
             {
-                Text = _user.name + " · Tope: " + FormatHelpers.FormatMoney(displayCupo, "Bs."),
+                Text = _user.name,
                 Location = new Point(62, 32),
                 AutoSize = true,
                 Font = Theme.FontSmall,
@@ -873,7 +872,6 @@ namespace MHplayTaquilla
             _cmbCurrency.SelectedIndex = 0;
             _cmbCurrency.SelectedIndexChanged += delegate
             {
-                UpdateAgencyTopeLabel();
                 RefreshSlipGrid();
             };
             head.Controls.Add(_cmbCurrency);
@@ -1616,7 +1614,6 @@ namespace MHplayTaquilla
                 PopulateProductFilterCombo();
                 PopulateResultsFilters();
                 await ReloadPosDrawsAsync();
-                UpdateAgencyTopeLabel();
                 UpdateComboBuilderUi();
                 RenderAnimalBoard();
                 RefreshSlipGrid();
@@ -1652,45 +1649,6 @@ namespace MHplayTaquilla
                     _btnSyncPos.Text = "Sincronizar";
                 }
             }
-        }
-
-        private void UpdateAgencyTopeLabel()
-        {
-            if (_lblAgency == null) return;
-            string activeCurr = (_cmbCurrency != null && _cmbCurrency.SelectedItem != null && _cmbCurrency.SelectedItem.ToString() == "$")
-                ? "$"
-                : "Bs.";
-
-            LotteryProduct repProd = null;
-            foreach (DrawOption opt in _allDrawOptions)
-            {
-                if (!opt.Closed && _selectedDrawKeys.Contains(opt.Key) && ProductMatchesMode(opt.Product, _centerMode))
-                {
-                    repProd = opt.Product;
-                    break;
-                }
-            }
-            if (repProd == null)
-            {
-                foreach (LotteryProduct p in _products)
-                {
-                    if (ProductMatchesMode(p, _centerMode))
-                    {
-                        repProd = p;
-                        break;
-                    }
-                }
-            }
-            if (repProd == null && _products.Count > 0)
-            {
-                repProd = _products[0];
-            }
-
-            double displayCupo = repProd != null
-                ? GetEffectiveMaxBet(repProd, "")
-                : (_user.cupo_animalitos > 0 ? _user.cupo_animalitos : _user.max_bet_limit);
-
-            _lblAgency.Text = _user.name + " · Tope: " + FormatHelpers.FormatMoney(displayCupo, activeCurr);
         }
 
         private void ApplyCurrencyPermission()
@@ -1913,7 +1871,6 @@ namespace MHplayTaquilla
             }
 
             RenderDrawChecklist();
-            UpdateAgencyTopeLabel();
             UpdateComboBuilderUi();
             RenderAnimalBoard();
         }

@@ -245,6 +245,27 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
     loadData();
   }, [loadData, refreshSignal]);
 
+  useEffect(() => {
+    if (activeSection !== 'resultados') return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      api
+        .getDraws({
+          from: resultDate,
+          to: resultDate,
+          product_id: Number(resultProductId) || 0,
+        })
+        .then((res) => {
+          if (!cancelled) setDraws(res.draws || []);
+        })
+        .catch(() => {});
+    }, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeSection, resultDate, resultProductId]);
+
   const setPresetRange = (daysBack: number) => {
     const end = new Date();
     const start = new Date();

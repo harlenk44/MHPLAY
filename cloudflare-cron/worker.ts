@@ -140,12 +140,71 @@ export default {
 
       const primaryItems: ExtractedDrawItem[] = [];
       const secondaryItems: ExtractedDrawItem[] = [];
-      for (const r of priSettled) {
-        if (r.status === 'fulfilled') primaryItems.push(...r.value.extracted);
-      }
-      for (const r of secSettled) {
-        if (r.status === 'fulfilled') secondaryItems.push(...r.value.extracted);
-      }
+      const syncLogPromises: Promise<unknown>[] = [];
+
+      priSettled.forEach((r, idx) => {
+        const spec = primarySpecs[idx];
+        if (r.status === 'fulfilled') {
+          const withProv = r.value.extracted.map((item) => ({
+            ...item,
+            provider_id: spec.id ?? null,
+          }));
+          primaryItems.push(...withProv);
+          if (spec.id) {
+            syncLogPromises.push(
+              callSupabaseRpc(env, 'mhplay_master_record_api_sync', masterToken, {
+                p_provider_id: spec.id,
+                p_estado: 'ok',
+                p_detalle: `Worker Cron (${targetDate}): ${withProv.length} leídos.`,
+              }).catch(() => {})
+            );
+          }
+        } else {
+          const errMsg = r.reason instanceof Error ? r.reason.message : 'Error consultando fuente primaria';
+          console.error(`[Worker Cron] Error en ${spec.endpoint_url}:`, errMsg);
+          if (spec.id) {
+            syncLogPromises.push(
+              callSupabaseRpc(env, 'mhplay_master_record_api_sync', masterToken, {
+                p_provider_id: spec.id,
+                p_estado: 'error',
+                p_detalle: `Worker Cron (${targetDate}): ${errMsg}`,
+              }).catch(() => {})
+            );
+          }
+        }
+      });
+
+      secSettled.forEach((r, idx) => {
+        const spec = secondarySpecs[idx];
+        if (r.status === 'fulfilled') {
+          const withProv = r.value.extracted.map((item) => ({
+            ...item,
+            provider_id: spec.id ?? null,
+          }));
+          secondaryItems.push(...withProv);
+          if (spec.id) {
+            syncLogPromises.push(
+              callSupabaseRpc(env, 'mhplay_master_record_api_sync', masterToken, {
+                p_provider_id: spec.id,
+                p_estado: 'ok',
+                p_detalle: `Worker Cron (${targetDate}): ${withProv.length} leídos.`,
+              }).catch(() => {})
+            );
+          }
+        } else {
+          const errMsg = r.reason instanceof Error ? r.reason.message : 'Error consultando fuente secundaria';
+          console.error(`[Worker Cron] Error en ${spec.endpoint_url}:`, errMsg);
+          if (spec.id) {
+            syncLogPromises.push(
+              callSupabaseRpc(env, 'mhplay_master_record_api_sync', masterToken, {
+                p_provider_id: spec.id,
+                p_estado: 'error',
+                p_detalle: `Worker Cron (${targetDate}): ${errMsg}`,
+              }).catch(() => {})
+            );
+          }
+        }
+      });
 
       const reconciled = reconcileExtractedDraws(primaryItems, secondaryItems);
       const autoProducts = new Map(
@@ -168,16 +227,23 @@ export default {
             p_draw_time: item.draw_time,
             p_winning_number: item.winning_number,
             p_origen: 'api',
-            p_provider_id: primarySpecs[0]?.id ?? null,
+            p_provider_id: item.provider_id ?? primarySpecs[0]?.id ?? secondarySpecs[0]?.id ?? null,
             p_raw_payload: item,
             p_skip_if_manual: true,
             p_conciliacion_estado: item.conciliacion_estado ?? 'unico',
             p_fuente_secundaria: item.fuente_secundaria ?? null,
             p_numero_secundario: item.numero_secundario ?? null,
           });
-        } catch {
-          // Skip transient per-draw validation errors
+        } catch (pubErr) {
+          console.error(
+            `[Worker Cron] Error publicando ${item.product_code} ${item.draw_date} ${item.draw_time}:`,
+            pubErr instanceof Error ? pubErr.message : pubErr
+          );
         }
+      }
+
+      if (syncLogPromises.length > 0) {
+        await Promise.all(syncLogPromises);
       }
     } finally {
       await callSupabaseRpc(env, 'mhplay_logout', masterToken).catch(() => {});

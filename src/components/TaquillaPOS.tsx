@@ -159,12 +159,23 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     }
   }, [agencies, currentUser, selectedAgencyId]);
 
-  // Load draws & topes
+  // Load draws & topes + silent auto-refresh of results every 60s
   useEffect(() => {
-    api
-      .getDraws({date: drawDate})
-      .then((res) => setTodayDraws(res.draws))
-      .catch(() => {});
+    let cancelled = false;
+    const syncDraws = () => {
+      api
+        .getDraws({date: drawDate})
+        .then((res) => {
+          if (!cancelled) setTodayDraws(res.draws);
+        })
+        .catch(() => {});
+    };
+    syncDraws();
+    const timer = window.setInterval(syncDraws, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [drawDate]);
 
   useEffect(() => {
@@ -502,16 +513,6 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     },
     [nodes, currentUser, topes, selectedAgencyId, canSellDollars, currencyOverride]
   );
-
-  const headerEffectiveTope = useMemo(() => {
-    const repProduct =
-      selectedDrawOptions[0]?.product ?? modeProducts[0] ?? activeProducts[0] ?? null;
-    if (repProduct) {
-      return getEffectiveMaxBet(repProduct, '');
-    }
-    const agencyNode = nodes.find((n) => n.id === selectedAgencyId) ?? currentUser;
-    return agencyNode.cupo_animalitos ?? agencyNode.max_bet_limit;
-  }, [selectedDrawOptions, modeProducts, activeProducts, getEffectiveMaxBet, nodes, selectedAgencyId, currentUser]);
 
   const handleSyncPos = useCallback(async () => {
     if (syncingPos) return;
@@ -1715,12 +1716,6 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                 Bs.
               </span>
             )}
-            <span
-              title="Tope máximo de apuesta vigente para la taquilla en la moneda y modalidad actual"
-              className="rounded border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300 tabular-nums"
-            >
-              Tope: {formatMoney(headerEffectiveTope, canSellDollars ? currencyOverride : 'Bs.')}
-            </span>
           </div>
 
           <div className="flex items-center gap-2">
