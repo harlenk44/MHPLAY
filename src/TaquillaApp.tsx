@@ -35,27 +35,67 @@ export default function TaquillaApp() {
   const [printerSettings, setPrinterSettings] = useState<PrinterSettings>(DEFAULT_PRINTER);
   const [ticketToPrint, setTicketToPrint] = useState<Ticket | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const loadWorkspaceData = useCallback(async () => {
-    const [hRes, pRes, prRes, permRes] = await Promise.all([
+    setWorkspaceError(null);
+    const [hResult, pResult, prResult, permResult] = await Promise.allSettled([
       api.getHierarchy(),
       api.getProducts(),
       api.getPrinterSettings(),
-      api.getMyPermissions().catch(() => null),
+      api.getMyPermissions(),
     ]);
-    setNodes(hRes.nodes);
-    setProducts(pRes.products);
-    setPrinterSettings(prRes.settings);
-    if (permRes?.permissions) {
-      setPermissions(permRes.permissions);
+
+    const errors: string[] = [];
+
+    if (hResult.status === 'fulfilled') {
+      const hVal = hResult.value as {nodes?: HierarchyNode[]} | HierarchyNode[] | null;
+      const nextNodes = Array.isArray(hVal)
+        ? hVal
+        : Array.isArray(hVal?.nodes)
+        ? hVal.nodes
+        : [];
+      setNodes(nextNodes);
+    } else {
+      const msg = hResult.reason instanceof Error ? hResult.reason.message : String(hResult.reason);
+      errors.push(`Jerarquía: ${msg}`);
+    }
+
+    if (pResult.status === 'fulfilled') {
+      const pVal = pResult.value as {products?: LotteryProduct[]} | LotteryProduct[] | null;
+      const nextProducts = Array.isArray(pVal)
+        ? pVal
+        : Array.isArray(pVal?.products)
+        ? pVal.products
+        : [];
+      setProducts(nextProducts);
+    } else {
+      const msg = pResult.reason instanceof Error ? pResult.reason.message : String(pResult.reason);
+      errors.push(`Productos: ${msg}`);
+    }
+
+    if (prResult.status === 'fulfilled' && prResult.value?.settings) {
+      setPrinterSettings(prResult.value.settings);
+    } else {
+      setPrinterSettings(DEFAULT_PRINTER);
+    }
+
+    if (permResult.status === 'fulfilled' && permResult.value?.permissions) {
+      setPermissions(permResult.value.permissions);
     } else {
       setPermissions(DEFAULT_EFFECTIVE_PERMISSIONS);
+    }
+
+    if (errors.length > 0) {
+      setWorkspaceError(errors.join(' · '));
     }
   }, []);
 
   useEffect(() => {
     if (!currentUser) return;
-    loadWorkspaceData().catch(() => {});
+    loadWorkspaceData().catch((err) => {
+      setWorkspaceError(err instanceof Error ? err.message : 'Error cargando datos de taquilla.');
+    });
   }, [currentUser, loadWorkspaceData]);
 
   const handleLogout = async () => {
@@ -69,6 +109,7 @@ export default function TaquillaApp() {
     setPermissions(DEFAULT_EFFECTIVE_PERMISSIONS);
     setNodes([]);
     setProducts([]);
+    setWorkspaceError(null);
   };
 
   const handlePrintTicket = useCallback((ticket: Ticket) => {
@@ -84,6 +125,33 @@ export default function TaquillaApp() {
 
   return (
     <>
+      {currentUser && workspaceError && (
+        <div
+          role="alert"
+          className="sticky top-0 z-50 flex flex-wrap items-center justify-between gap-3 border-b border-rose-500/40 bg-rose-950/95 px-4 py-2.5 text-xs text-rose-100 backdrop-blur-md"
+        >
+          <span className="font-medium">
+            Error cargando datos desde Supabase: {workspaceError}
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => loadWorkspaceData()}
+              className="rounded border border-rose-300/40 bg-rose-500/25 px-2.5 py-1 font-semibold text-white hover:bg-rose-500/40"
+            >
+              Reintentar
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceError(null)}
+              className="rounded border border-white/15 bg-white/10 px-2 py-1 text-rose-200 hover:bg-white/20"
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
+
       {!currentUser ? (
         <TaquillaLoginScreen
           onAuthenticated={setCurrentUser}
