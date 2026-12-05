@@ -1415,12 +1415,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                   ))}
                 </select>
               )}
-              <input
-                type="date"
-                value={drawDate}
-                onChange={(e) => setDrawDate(e.target.value)}
-                className="rounded border border-white/15 bg-[#171a2b] px-2 py-0.5 font-mono text-[11px] text-white"
-              />
+
             </div>
           </div>
 
@@ -1850,12 +1845,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-between text-xs text-slate-300 tabular-nums">
-            <span>Premio máximo posible:</span>
-            <span className="font-mono font-bold text-emerald-300">
-              {formatMoney(maxPotentialPrize, currencyOverride)}
-            </span>
-          </div>
+
 
           <button
             type="button"

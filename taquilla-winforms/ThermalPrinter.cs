@@ -425,5 +425,83 @@ namespace MHplayTaquilla
             };
             pd.Print();
         }
+
+        public static void PrintReport(SalesReportResponse report, ServerPrinterSettings settings, LocalConfig localCfg)
+        {
+            string printerName = ResolvePrinterName(localCfg != null ? localCfg.PrinterName : null);
+            if (string.IsNullOrEmpty(printerName))
+            {
+                throw new Exception("No hay ninguna impresora instalada o seleccionada en Windows.");
+            }
+            int width = (settings != null && settings.paper_width == "80mm") ? 48 : 32;
+            string divider = new string('-', width);
+            var bytes = new List<byte>();
+            Action<byte[]> addBytes = delegate(byte[] b) { bytes.AddRange(b); };
+            Action<string> addLine = delegate(string s)
+            {
+                bytes.AddRange(Encoding.ASCII.GetBytes(RemoveAccents(s) + "\n"));
+            };
+
+            addBytes(new byte[] { 0x1B, 0x40 }); // Init
+            addBytes(new byte[] { 0x1B, 0x61, 0x01 }); // Center
+            addBytes(Encoding.ASCII.GetBytes((settings != null && !string.IsNullOrWhiteSpace(settings.header_title) ? settings.header_title : "MHPLAY") + "\n"));
+            addLine("REPORTE DE VENTAS Y CUADRE");
+            addLine("Periodo: " + (report != null ? report.@from + " al " + report.to : ""));
+            addLine(divider);
+            addBytes(new byte[] { 0x1B, 0x61, 0x00 }); // Left
+            if (report != null && report.summary != null)
+            {
+                addLine(PadLine("Tickets Vendidos:", report.summary.tickets_sold.ToString(), width));
+                addLine(PadLine("Tickets Pendientes:", report.summary.tickets_pending.ToString(), width));
+                addLine(PadLine("Tickets Premiados:", report.summary.tickets_won.ToString(), width));
+                addLine(PadLine("Tickets Pagados:", report.summary.tickets_paid.ToString(), width));
+                addLine(PadLine("Tickets Anulados:", report.summary.tickets_voided.ToString(), width));
+                addLine(divider);
+                addLine(PadLine("Ventas Brutas:", FormatHelpers.FormatMoney(report.summary.gross_sales, "Bs."), width));
+                addLine(PadLine("Comisiones:", FormatHelpers.FormatMoney(report.summary.total_commission, "Bs."), width));
+                addLine(PadLine("Premios Generados:", FormatHelpers.FormatMoney(report.summary.prizes_generated, "Bs."), width));
+                addLine(PadLine("Premios Pagados:", FormatHelpers.FormatMoney(report.summary.prizes_paid, "Bs."), width));
+                addLine(PadLine("Balance Neto:", FormatHelpers.FormatMoney(report.summary.net_profit, "Bs."), width));
+            }
+            addLine(divider);
+            addBytes(new byte[] { 0x1B, 0x61, 0x01 }); // Center
+            addLine("Fecha de impresion: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
+            addBytes(new byte[] { 0x1D, 0x56, 0x41, 0x03 }); // Cut
+
+            bool rawEscPos = localCfg == null || localCfg.UseRawEscPos;
+            if (rawEscPos)
+            {
+                SendRawBytesToPrinter(printerName, bytes.ToArray(), "MHplay Reporte de Venta");
+            }
+            else
+            {
+                // Fallback GDI print
+                PrintDocument pd = new PrintDocument();
+                pd.PrinterSettings.PrinterName = printerName;
+                pd.PrintController = new StandardPrintController();
+                pd.DocumentName = "MHplay-Reporte";
+                var lines = new List<string>();
+                lines.Add("REPORTE DE VENTAS Y CUADRE");
+                if (report != null && report.summary != null)
+                {
+                    lines.Add("Brutas: " + FormatHelpers.FormatMoney(report.summary.gross_sales, "Bs."));
+                    lines.Add("Neto: " + FormatHelpers.FormatMoney(report.summary.net_profit, "Bs."));
+                }
+                pd.PrintPage += delegate(object sender, PrintPageEventArgs e)
+                {
+                    using (Font f = new Font("Consolas", 8f))
+                    {
+                        float y = 4f;
+                        foreach (string l in lines)
+                        {
+                            e.Graphics.DrawString(l, f, Brushes.Black, 4f, y);
+                            y += 12f;
+                        }
+                    }
+                    e.HasMorePages = false;
+                };
+                pd.Print();
+            }
+        }
     }
 }

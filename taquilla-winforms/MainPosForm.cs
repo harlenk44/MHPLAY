@@ -644,7 +644,8 @@ namespace MHplayTaquilla
                 Format = DateTimePickerFormat.Custom,
                 CustomFormat = "yyyy-MM-dd",
                 Font = new Font("Consolas", 9f),
-                Value = GetCaracasNow().Date
+                Value = GetCaracasNow().Date,
+                Visible = false
             };
             _dtpPosDate.ValueChanged += async delegate { await ReloadPosDrawsAsync(); };
             filterRow2.Controls.Add(_dtpPosDate);
@@ -1121,6 +1122,46 @@ namespace MHplayTaquilla
                 }
             };
             bottomActions.Controls.Add(btnPay);
+
+            Button btnPrintReport = Theme.CreatePrimaryButton("Imprimir Reporte", 34);
+            btnPrintReport.Width = 150;
+            btnPrintReport.Location = new Point(438, 8);
+            btnPrintReport.Click += delegate
+            {
+                try
+                {
+                    string fromDate = _dtpRepFrom.Value.ToString("yyyy-MM-dd");
+                    string toDate = _dtpRepTo.Value.ToString("yyyy-MM-dd");
+                    double gross = 0;
+                    double net = 0;
+                    int soldCount = 0;
+                    foreach (Ticket tk in _loadedTickets)
+                    {
+                        if (tk.status != "anulado")
+                        {
+                            soldCount++;
+                            gross += tk.total_amount;
+                            net += tk.total_amount;
+                        }
+                    }
+                    SalesReportResponse currentRep = new SalesReportResponse {
+                        from = fromDate,
+                        to = toDate,
+                        summary = new ReportSummary {
+                            tickets_sold = soldCount,
+                            gross_sales = gross,
+                            net_profit = net
+                        }
+                    };
+                    ThermalPrinter.PrintReport(currentRep, _printerSettings, _config);
+                    MessageBox.Show("Reporte enviado a la impresora térmica.", "MHplay", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "Error de Impresión", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
+            bottomActions.Controls.Add(btnPrintReport);
 
             Button btnVoid = Theme.CreateDangerButton("Anular Ticket Pendiente", 34);
             btnVoid.Width = 195;

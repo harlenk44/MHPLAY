@@ -67,8 +67,8 @@ export default function BancaApp() {
       api.getPrinterSettings(),
       api.getMyPermissions().catch(() => null),
     ]);
-    setNodes(hRes.nodes);
-    setProducts(pRes.products);
+    setNodes(Array.isArray(hRes?.nodes) ? hRes.nodes : []);
+    setProducts(Array.isArray(pRes?.products) ? pRes.products : []);
     setPrinterSettings(prRes.settings);
     if (permRes?.permissions) {
       setPermissions(permRes.permissions);

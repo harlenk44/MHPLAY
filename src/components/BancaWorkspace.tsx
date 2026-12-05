@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Award,
   BarChart3,
@@ -20,6 +20,7 @@ import {
   type HierarchyNode,
   type LotteryProduct,
   type PrinterSettings,
+  type Role,
   type Ticket,
 } from '../shared/animalitos';
 import {HierarchyPanel, type HierarchyLevelFilter} from './HierarchyPanel';
@@ -52,6 +53,19 @@ const HIERARCHY_LEVEL_TITLES: Record<HierarchyLevelFilter, string> = {
   BANCA: 'Red Jerárquica · Bancas',
   LISTERO: 'Red Jerárquica · Listeros',
   AGENCIA: 'Red Jerárquica · Agencias / Taquillas',
+};
+
+const isHierarchyLevelAllowedForRole = (
+  level: HierarchyLevelFilter,
+  role: Role
+): boolean => {
+  if (role === 'listero') {
+    return level === 'ALL' || level === 'LISTERO' || level === 'AGENCIA';
+  }
+  if (role === 'banca') {
+    return level === 'ALL' || level === 'BANCA' || level === 'LISTERO' || level === 'AGENCIA';
+  }
+  return true;
 };
 
 const HASH_TO_ROUTE: Record<
@@ -117,11 +131,14 @@ interface BancaWorkspaceProps {
   onLogout: () => void;
 }
 
+const EMPTY_NODES: HierarchyNode[] = [];
+const EMPTY_PRODUCTS: LotteryProduct[] = [];
+
 export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
   currentUser,
   permissions = DEFAULT_EFFECTIVE_PERMISSIONS,
-  nodes,
-  products,
+  nodes = EMPTY_NODES,
+  products = EMPTY_PRODUCTS,
   printerSettings,
   refreshSignal,
   onRefreshWorkspace,
@@ -130,9 +147,18 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
   onLogout,
 }) => {
   const initialRoute = HASH_TO_ROUTE[window.location.hash];
+  const sanitizeLevel = useCallback(
+    (lvl?: HierarchyLevelFilter): HierarchyLevelFilter =>
+      lvl && isHierarchyLevelAllowedForRole(lvl, currentUser.role) ? lvl : 'ALL',
+    [currentUser.role]
+  );
+
   const [activeView, setActiveView] = useState<BancaView>(initialRoute?.view ?? 'jerarquia');
-  const [activeLevelFilter, setActiveLevelFilter] = useState<HierarchyLevelFilter>(
-    initialRoute?.levelFilter ?? 'ALL'
+  const [activeLevelFilter, setActiveLevelFilter] = useState<HierarchyLevelFilter>(() =>
+    initialRoute?.levelFilter &&
+    isHierarchyLevelAllowedForRole(initialRoute.levelFilter, currentUser.role)
+      ? initialRoute.levelFilter
+      : 'ALL'
   );
   const [hierarchyMenuOpen, setHierarchyMenuOpen] = useState<boolean>(
     (initialRoute?.view ?? 'jerarquia') === 'jerarquia'
@@ -145,6 +171,15 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
   );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
+  useEffect(() => {
+    if (!isHierarchyLevelAllowedForRole(activeLevelFilter, currentUser.role)) {
+      setActiveLevelFilter('ALL');
+      if (activeView === 'jerarquia' && window.location.hash !== '#/jerarquia') {
+        window.location.hash = '#/jerarquia';
+      }
+    }
+  }, [activeLevelFilter, activeView, currentUser.role]);
+
   const navigateToView = useCallback(
     (
       view: BancaView,
@@ -152,7 +187,7 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
       levelFilter?: HierarchyLevelFilter
     ) => {
       const nextSection = section ?? reportSection;
-      const nextLevel = levelFilter ?? activeLevelFilter;
+      const nextLevel = sanitizeLevel(levelFilter ?? activeLevelFilter);
       setActiveView(view);
       if (view === 'jerarquia') {
         setActiveLevelFilter(nextLevel);
@@ -168,7 +203,7 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
       }
       setMobileNavOpen(false);
     },
-    [reportSection, activeLevelFilter]
+    [reportSection, activeLevelFilter, sanitizeLevel]
   );
 
   useEffect(() => {
@@ -177,7 +212,7 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
       if (!parsed) return;
       setActiveView(parsed.view);
       if (parsed.view === 'jerarquia') {
-        setActiveLevelFilter(parsed.levelFilter ?? 'ALL');
+        setActiveLevelFilter(sanitizeLevel(parsed.levelFilter));
         setHierarchyMenuOpen(true);
       }
       if (parsed.view === 'reportes' && parsed.section) {
@@ -187,31 +222,32 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+  }, [sanitizeLevel]);
 
-  const topNavItems: {
-    id: Exclude<BancaView, 'jerarquia' | 'reportes'>;
-    label: string;
-    icon: React.ReactNode;
-    visible: boolean;
-  }[] = [
-    {
-      id: 'premiacion',
-      label: 'Premiación',
-      icon: <Award className="h-4 w-4 shrink-0" />,
-      visible: permissions.mod_premiacion,
-    },
-    {
-      id: 'productos',
-      label: 'Productos',
-      icon: <Grid2x2 className="h-4 w-4 shrink-0" />,
-      visible:
-        permissions.mod_productos &&
-        (currentUser.role === 'superbanca' || currentUser.role === 'banca'),
-    },
-  ];
-
-  const visibleTopItems = topNavItems.filter((item) => item.visible);
+  const visibleTopItems = useMemo(() => {
+    const items: {
+      id: Exclude<BancaView, 'jerarquia' | 'reportes'>;
+      label: string;
+      icon: React.ReactNode;
+      visible: boolean;
+    }[] = [
+      {
+        id: 'premiacion',
+        label: 'Premiación',
+        icon: <Award className="h-4 w-4 shrink-0" />,
+        visible: permissions.mod_premiacion,
+      },
+      {
+        id: 'productos',
+        label: 'Productos',
+        icon: <Grid2x2 className="h-4 w-4 shrink-0" />,
+        visible:
+          permissions.mod_productos &&
+          (currentUser.role === 'superbanca' || currentUser.role === 'banca'),
+      },
+    ];
+    return items.filter((item) => item.visible);
+  }, [permissions.mod_premiacion, permissions.mod_productos, currentUser.role]);
   const hasAnyVisibleModule =
     permissions.mod_jerarquia || visibleTopItems.length > 0 || permissions.mod_reportes;
 
@@ -270,33 +306,50 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
     }
   };
 
+  const visibleHierarchyNodes =
+    currentUser.role === 'banca' || currentUser.role === 'listero'
+      ? nodes.filter((n) => {
+          if (n.id === currentUser.id) return true;
+          let curr = n.parent_id;
+          const seen = new Set<number>();
+          while (curr !== null && !seen.has(curr)) {
+            if (curr === currentUser.id) return true;
+            seen.add(curr);
+            curr = nodes.find((x) => x.id === curr)?.parent_id ?? null;
+          }
+          return false;
+        })
+      : nodes;
+
   const hierarchySubmenuItems: {
     id: HierarchyLevelFilter;
     label: string;
     count: number;
-  }[] = [
-    {id: 'ALL', label: 'Toda la Red', count: nodes.length},
-    {
-      id: 'SUPERBANCA',
-      label: 'Superbanca',
-      count: nodes.filter((n) => n.role === 'superbanca').length,
-    },
-    {
-      id: 'BANCA',
-      label: 'Bancas',
-      count: nodes.filter((n) => n.role === 'banca').length,
-    },
-    {
-      id: 'LISTERO',
-      label: 'Listeros',
-      count: nodes.filter((n) => n.role === 'listero').length,
-    },
-    {
-      id: 'AGENCIA',
-      label: 'Agencias / Taquillas',
-      count: nodes.filter((n) => n.role === 'agencia').length,
-    },
-  ];
+  }[] = (
+    [
+      {id: 'ALL', label: 'Toda la Red', count: visibleHierarchyNodes.length},
+      {
+        id: 'SUPERBANCA',
+        label: 'Superbanca',
+        count: visibleHierarchyNodes.filter((n) => n.role === 'superbanca').length,
+      },
+      {
+        id: 'BANCA',
+        label: 'Bancas',
+        count: visibleHierarchyNodes.filter((n) => n.role === 'banca').length,
+      },
+      {
+        id: 'LISTERO',
+        label: 'Listeros',
+        count: visibleHierarchyNodes.filter((n) => n.role === 'listero').length,
+      },
+      {
+        id: 'AGENCIA',
+        label: 'Agencias / Taquillas',
+        count: visibleHierarchyNodes.filter((n) => n.role === 'agencia').length,
+      },
+    ] as {id: HierarchyLevelFilter; label: string; count: number}[]
+  ).filter((item) => isHierarchyLevelAllowedForRole(item.id, currentUser.role));
 
   const sidebarContent = (
     <div className="flex h-full flex-col border-r border-white/10 bg-[#101821]/90 backdrop-blur-xl text-slate-100">
@@ -506,12 +559,21 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
     </div>
   );
 
+  const safeActiveLevel = sanitizeLevel(activeLevelFilter);
+
   const headerTitle =
     activeView === 'reportes'
       ? REPORT_SECTION_TITLES[reportSection]
       : activeView === 'jerarquia'
-      ? HIERARCHY_LEVEL_TITLES[activeLevelFilter]
+      ? HIERARCHY_LEVEL_TITLES[safeActiveLevel]
       : BANCA_VIEW_TITLES[activeView];
+
+  const workspaceBreadcrumb =
+    currentUser.role === 'listero'
+      ? 'Panel de Listero'
+      : currentUser.role === 'superbanca'
+      ? 'Panel de Superbanca'
+      : 'Panel de Banca';
 
   return (
     <div className="flex min-h-screen text-slate-100">
@@ -553,7 +615,7 @@ export const BancaWorkspace: React.FC<BancaWorkspaceProps> = ({
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex min-w-0 items-center gap-2 text-sm">
-              <span className="hidden text-slate-400 sm:inline">Panel de Banca</span>
+              <span className="hidden text-slate-400 sm:inline">{workspaceBreadcrumb}</span>
               <span className="hidden text-slate-600 sm:inline">/</span>
               <h1 className="truncate font-display font-bold text-white">{headerTitle}</h1>
             </div>

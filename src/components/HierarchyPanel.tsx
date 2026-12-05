@@ -78,9 +78,22 @@ const NEXT_ROLES_BY_PARENT: Record<Role, Role[]> = {
   agencia: [],
 };
 
+const isLevelAllowedForRole = (level: HierarchyLevelFilter, role: Role): boolean => {
+  if (role === 'listero') {
+    return level === 'ALL' || level === 'LISTERO' || level === 'AGENCIA';
+  }
+  if (role === 'banca') {
+    return level === 'ALL' || level === 'BANCA' || level === 'LISTERO' || level === 'AGENCIA';
+  }
+  return true;
+};
+
+const EMPTY_NODES: HierarchyNode[] = [];
+const EMPTY_PRODUCTS: LotteryProduct[] = [];
+
 export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
-  nodes,
-  products,
+  nodes = EMPTY_NODES,
+  products = EMPTY_PRODUCTS,
   currentUser,
   permissions = DEFAULT_EFFECTIVE_PERMISSIONS,
   activeLevelFilter: controlledLevelFilter,
@@ -89,7 +102,10 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
 }) => {
   const allowedChildRoles = NEXT_ROLES_BY_PARENT[currentUser.role];
   const [internalLevelFilter, setInternalLevelFilter] = useState<HierarchyLevelFilter>('ALL');
-  const activeLevelFilter = controlledLevelFilter ?? internalLevelFilter;
+  const rawLevelFilter = controlledLevelFilter ?? internalLevelFilter;
+  const activeLevelFilter = isLevelAllowedForRole(rawLevelFilter, currentUser.role)
+    ? rawLevelFilter
+    : 'ALL';
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [role, setRole] = useState<Role>(allowedChildRoles[0] || 'agencia');
   const [parentId, setParentId] = useState<number>(currentUser.id);
@@ -1077,30 +1093,37 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
     setResetPasswordVal('');
   };
 
-  const counts = useMemo(() => {
-    return {
-      superbanca: nodes.filter((n) => n.role === 'superbanca').length,
-      banca: nodes.filter((n) => n.role === 'banca').length,
-      listero: nodes.filter((n) => n.role === 'listero').length,
-      agencia: nodes.filter((n) => n.role === 'agencia').length,
-    };
-  }, [nodes]);
-
   const [tableBancaId, setTableBancaId] = useState<string>('all');
   const [tableListeroId, setTableListeroId] = useState<string>('all');
   const [tableSearch, setTableSearch] = useState<string>('');
 
-  const belongsToNode = (nodeId: number, parentRootId: number): boolean => {
-    if (nodeId === parentRootId) return true;
-    let curr = nodes.find((n) => n.id === nodeId)?.parent_id ?? null;
-    const visited = new Set<number>();
-    while (curr !== null && !visited.has(curr)) {
-      if (curr === parentRootId) return true;
-      visited.add(curr);
-      curr = nodes.find((n) => n.id === curr)?.parent_id ?? null;
-    }
-    return false;
-  };
+  const belongsToNode = useCallback(
+    (nodeId: number, parentRootId: number): boolean => {
+      if (nodeId === parentRootId) return true;
+      let curr = nodes.find((n) => n.id === nodeId)?.parent_id ?? null;
+      const visited = new Set<number>();
+      while (curr !== null && !visited.has(curr)) {
+        if (curr === parentRootId) return true;
+        visited.add(curr);
+        curr = nodes.find((n) => n.id === curr)?.parent_id ?? null;
+      }
+      return false;
+    },
+    [nodes]
+  );
+
+  const counts = useMemo(() => {
+    const scoped =
+      currentUser.role === 'banca' || currentUser.role === 'listero'
+        ? nodes.filter((n) => belongsToNode(n.id, currentUser.id))
+        : nodes;
+    return {
+      superbanca: scoped.filter((n) => n.role === 'superbanca').length,
+      banca: scoped.filter((n) => n.role === 'banca').length,
+      listero: scoped.filter((n) => n.role === 'listero').length,
+      agencia: scoped.filter((n) => n.role === 'agencia').length,
+    };
+  }, [nodes, currentUser.id, currentUser.role, belongsToNode]);
 
   const tableBancasOptions = useMemo(() => nodes.filter((n) => n.role === 'banca'), [nodes]);
 
@@ -1134,6 +1157,9 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
       activeLevelFilter === 'ALL' ? null : LEVEL_FILTER_TO_ROLE[activeLevelFilter];
     const query = tableSearch.trim().toLowerCase();
     return nodes.filter((n) => {
+      if (currentUser.role === 'banca' || currentUser.role === 'listero') {
+        if (!belongsToNode(n.id, currentUser.id)) return false;
+      }
       if (expectedRole && n.role !== expectedRole) return false;
       if (activeLevelFilter !== 'SUPERBANCA' && tableBancaId !== 'all') {
         if (!belongsToNode(n.id, Number(tableBancaId))) return false;
@@ -1153,7 +1179,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
       }
       return true;
     });
-  }, [nodes, activeLevelFilter, tableBancaId, tableListeroId, tableSearch]);
+  }, [nodes, activeLevelFilter, tableBancaId, tableListeroId, tableSearch, currentUser]);
 
   const searchPlaceholder =
     activeLevelFilter === 'SUPERBANCA'
@@ -1166,40 +1192,66 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
       ? 'Buscar agencia por nombre, código o usuario...'
       : 'Buscar por nombre, código o usuario...';
 
-  const summaryCards = [
-    {
-      role: 'superbanca',
-      level: 'SUPERBANCA' as HierarchyLevelFilter,
-      label: 'Superbanca',
-      count: counts.superbanca,
-      icon: Network,
-      iconTone: 'text-rose-400/80',
-    },
-    {
-      role: 'banca',
-      level: 'BANCA' as HierarchyLevelFilter,
-      label: 'Bancas',
-      count: counts.banca,
-      icon: Users,
-      iconTone: 'text-slate-400',
-    },
-    {
-      role: 'listero',
-      level: 'LISTERO' as HierarchyLevelFilter,
-      label: 'Listeros',
-      count: counts.listero,
-      icon: BarChart2,
-      iconTone: 'text-slate-400',
-    },
-    {
-      role: 'agencia',
-      level: 'AGENCIA' as HierarchyLevelFilter,
-      label: 'Agencias / Taquillas',
-      count: counts.agencia,
-      icon: BarChart2,
-      iconTone: 'text-slate-400',
-    },
-  ] as const;
+  const summaryCards = (
+    [
+      {
+        role: 'superbanca',
+        level: 'SUPERBANCA' as HierarchyLevelFilter,
+        label: 'Superbanca',
+        count: counts.superbanca,
+        icon: Network,
+        iconTone: 'text-rose-400/80',
+      },
+      {
+        role: 'banca',
+        level: 'BANCA' as HierarchyLevelFilter,
+        label: 'Bancas',
+        count: counts.banca,
+        icon: Users,
+        iconTone: 'text-slate-400',
+      },
+      {
+        role: 'listero',
+        level: 'LISTERO' as HierarchyLevelFilter,
+        label: 'Listeros',
+        count: counts.listero,
+        icon: BarChart2,
+        iconTone: 'text-slate-400',
+      },
+      {
+        role: 'agencia',
+        level: 'AGENCIA' as HierarchyLevelFilter,
+        label: 'Agencias / Taquillas',
+        count: counts.agencia,
+        icon: BarChart2,
+        iconTone: 'text-slate-400',
+      },
+    ] as const
+  ).filter((item) => isLevelAllowedForRole(item.level, currentUser.role));
+
+  const levelFilterTabs = (
+    [
+      {id: 'ALL', label: 'Toda la Red'},
+      {id: 'SUPERBANCA', label: 'Superbancas'},
+      {id: 'BANCA', label: 'Bancas'},
+      {id: 'LISTERO', label: 'Listeros'},
+      {id: 'AGENCIA', label: 'Agencias'},
+    ] as const
+  ).filter((tab) => isLevelAllowedForRole(tab.id, currentUser.role));
+
+  const hierarchySubtitle =
+    currentUser.role === 'listero'
+      ? 'Listero → Agencias / Taquillas. Controla comisiones, topes de apuesta y reportes de tus taquillas.'
+      : currentUser.role === 'banca'
+      ? 'Banca → Listeros → Agencias / Taquillas. Cada nivel controla comisiones, topes de apuesta y acceso independiente a sus reportes.'
+      : 'Superbanca → Bancas → Listeros → Agencias / Taquillas. Cada nivel controla comisiones, topes de apuesta y acceso independiente a sus reportes.';
+
+  const summaryGridColsClass =
+    summaryCards.length <= 2
+      ? 'lg:grid-cols-2'
+      : summaryCards.length === 3
+      ? 'lg:grid-cols-3'
+      : 'lg:grid-cols-4';
 
   return (
     <div className="space-y-6">
@@ -1208,10 +1260,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
           <h2 className="font-display text-2xl font-bold text-white">
             Estructura Jerárquica de Ventas
           </h2>
-          <p className="mt-1 text-xs text-slate-300">
-            Superbanca → Bancas → Listeros → Agencias / Taquillas. Cada nivel controla comisiones,
-            topes de apuesta y acceso independiente a sus reportes.
-          </p>
+          <p className="mt-1 text-xs text-slate-300">{hierarchySubtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1249,8 +1298,8 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
         </div>
       </div>
 
-      {/* 4-column summary strip */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      {/* Summary strip filtered by role */}
+      <div className={`grid grid-cols-2 gap-4 ${summaryGridColsClass}`}>
         {summaryCards.map((item) => {
           const Icon = item.icon;
           const isSelected = activeLevelFilter === item.level;
@@ -1281,15 +1330,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#141e28] p-1">
-            {(
-              [
-                {id: 'ALL', label: 'Toda la Red'},
-                {id: 'SUPERBANCA', label: 'Superbancas'},
-                {id: 'BANCA', label: 'Bancas'},
-                {id: 'LISTERO', label: 'Listeros'},
-                {id: 'AGENCIA', label: 'Agencias'},
-              ] as const
-            ).map((tab) => (
+            {levelFilterTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -1306,34 +1347,38 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={tableBancaId}
-              onChange={(e) => {
-                setTableBancaId(e.target.value);
-                setTableListeroId('all');
-              }}
-              className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
-            >
-              <option value="all">Todas las Bancas</option>
-              {tableBancasOptions.map((b) => (
-                <option key={b.id} value={String(b.id)}>
-                  Banca: {b.name} ({b.code})
-                </option>
-              ))}
-            </select>
+            {currentUser.role !== 'banca' && currentUser.role !== 'listero' && (
+              <select
+                value={tableBancaId}
+                onChange={(e) => {
+                  setTableBancaId(e.target.value);
+                  setTableListeroId('all');
+                }}
+                className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              >
+                <option value="all">Todas las Bancas</option>
+                {tableBancasOptions.map((b) => (
+                  <option key={b.id} value={String(b.id)}>
+                    Banca: {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            )}
 
-            <select
-              value={tableListeroId}
-              onChange={(e) => setTableListeroId(e.target.value)}
-              className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
-            >
-              <option value="all">Todos los Listeros</option>
-              {tableListerosOptions.map((l) => (
-                <option key={l.id} value={String(l.id)}>
-                  Listero: {l.name} ({l.code})
-                </option>
-              ))}
-            </select>
+            {currentUser.role !== 'listero' && (
+              <select
+                value={tableListeroId}
+                onChange={(e) => setTableListeroId(e.target.value)}
+                className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              >
+                <option value="all">Todos los Listeros</option>
+                {tableListerosOptions.map((l) => (
+                  <option key={l.id} value={String(l.id)}>
+                    Listero: {l.name} ({l.code})
+                  </option>
+                ))}
+              </select>
+            )}
 
             <div className="relative min-w-[230px] flex-1 sm:w-64 sm:flex-none">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
