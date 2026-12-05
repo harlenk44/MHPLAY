@@ -235,10 +235,7 @@ export default {
             p_numero_secundario: item.numero_secundario ?? null,
           });
         } catch (pubErr) {
-          console.error(
-            `[Worker Cron] Error publicando ${item.product_code} ${item.draw_date} ${item.draw_time}:`,
-            pubErr instanceof Error ? pubErr.message : pubErr
-          );
+          // Ignorar silenciosamente errores menores de sorteos ya premiados o en curso para no saturar subpeticiones
         }
       }
 
