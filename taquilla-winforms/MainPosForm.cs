@@ -212,7 +212,7 @@ namespace MHplayTaquilla
             Text = "MHplay Taquilla — " + _user.name + " (" + _user.code + ")";
             StartPosition = FormStartPosition.CenterScreen;
             WindowState = FormWindowState.Maximized;
-            MinimumSize = new Size(1060, 700);
+            MinimumSize = new Size(1000, 680);
             BackColor = Color.FromArgb(20, 23, 36);
             ForeColor = Theme.TextPrimary;
             Font = Theme.FontBody;
@@ -253,6 +253,8 @@ namespace MHplayTaquilla
                 Text = _user.name,
                 Location = new Point(62, 32),
                 AutoSize = true,
+                MaximumSize = new Size(198, 20),
+                AutoEllipsis = true,
                 Font = Theme.FontSmall,
                 ForeColor = Theme.EmeraldText
             };
@@ -598,9 +600,9 @@ namespace MHplayTaquilla
 
             FlowLayoutPanel modeFlow = new FlowLayoutPanel
             {
-                Location = new Point(66, 2),
+                Location = new Point(62, 2),
                 Height = 30,
-                Width = 270,
+                Width = 274,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = false,
@@ -610,10 +612,10 @@ namespace MHplayTaquilla
             };
             filterRow1.Controls.Add(modeFlow);
 
-            _btnModeAnimalitos = CreateModePill("Animalitos", 76, true);
-            _btnModeTriples = CreateModePill("Triples", 60, false);
-            _btnModeTripleta = CreateModePill("Tripleta", 64, false);
-            _btnModeOtros = CreateModePill("Otros", 52, false);
+            _btnModeAnimalitos = CreateModePill("Animalitos", 68, true);
+            _btnModeTriples = CreateModePill("Triples", 54, false);
+            _btnModeTripleta = CreateModePill("Tripleta", 58, false);
+            _btnModeOtros = CreateModePill("Otros", 46, false);
             _btnModeOtros.Visible = false;
 
             _btnModeAnimalitos.Click += delegate { SetCenterMode("animalitos"); };
@@ -807,13 +809,13 @@ namespace MHplayTaquilla
             Button b = new Button
             {
                 Text = text,
-                Margin = new Padding(0, 2, 4, 0),
+                Margin = new Padding(0, 2, 3, 0),
                 Height = 25,
                 Width = width,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = active ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64),
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             b.FlatAppearance.BorderColor = Theme.IndigoAccent;
@@ -827,11 +829,11 @@ namespace MHplayTaquilla
             {
                 Text = text,
                 Dock = DockStyle.Fill,
-                Margin = new Padding(3),
+                Margin = new Padding(2),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = bg,
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             b.FlatAppearance.BorderColor = Color.FromArgb(72, 82, 118);
@@ -932,27 +934,27 @@ namespace MHplayTaquilla
             _lblTotalBanner = new Label
             {
                 Text = "TOTAL: Bs. 0,00",
-                Location = new Point(12, 13),
+                Location = new Point(10, 14),
                 AutoSize = true,
                 BackColor = Color.Transparent,
                 ForeColor = Color.White,
-                Font = new Font("Consolas", 13.5f, FontStyle.Bold)
+                Font = new Font("Consolas", 12.5f, FontStyle.Bold)
             };
             _bannerTotal.Controls.Add(_lblTotalBanner);
 
             _lblJugadasCount = new Label
             {
                 Text = "JUGADAS: 0",
-                Location = new Point(220, 16),
+                Location = new Point(210, 16),
                 AutoSize = true,
                 BackColor = Color.Transparent,
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold)
             };
             _bannerTotal.Controls.Add(_lblJugadasCount);
             _bannerTotal.Resize += delegate
             {
-                _lblJugadasCount.Left = Math.Max(180, _bannerTotal.ClientSize.Width - _lblJugadasCount.Width - 14);
+                _lblJugadasCount.Left = Math.Max(_lblTotalBanner.Right + 8, _bannerTotal.ClientSize.Width - _lblJugadasCount.Width - 10);
             };
 
             // Footer with feedback and Sell CTA
@@ -1313,7 +1315,7 @@ namespace MHplayTaquilla
             bar.Controls.Add(lblResSearch);
 
             _txtResSearch = Theme.CreateTextBox(false);
-            _txtResSearch.Width = 220;
+            _txtResSearch.Width = 200;
             _txtResSearch.Font = Theme.FontSmall;
             _txtResSearch.TextChanged += delegate
             {
@@ -1324,13 +1326,13 @@ namespace MHplayTaquilla
 
             bar.Resize += delegate
             {
-                int rightX = Math.Max(750, bar.ClientSize.Width - _txtResSearch.Width - 14);
+                int rightX = Math.Max(736, bar.ClientSize.Width - _txtResSearch.Width - 14);
                 _txtResSearch.Location = new Point(rightX, 14);
-                lblResSearch.Location = new Point(rightX - 58, 17);
+                lblResSearch.Location = new Point(rightX - 54, 17);
             };
-            int initRightX = Math.Max(750, bar.ClientSize.Width - _txtResSearch.Width - 14);
+            int initRightX = Math.Max(736, bar.ClientSize.Width - _txtResSearch.Width - 14);
             _txtResSearch.Location = new Point(initRightX, 14);
-            lblResSearch.Location = new Point(initRightX - 58, 17);
+            lblResSearch.Location = new Point(initRightX - 54, 17);
 
             Panel resultsWrapper = new Panel
             {
@@ -3130,6 +3132,7 @@ namespace MHplayTaquilla
 
             _lblTotalBanner.Text = "TOTAL: " + FormatHelpers.FormatMoney(total, curr);
             _lblJugadasCount.Text = "JUGADAS: " + _plays.Count;
+            _lblJugadasCount.Left = Math.Max(_lblTotalBanner.Right + 8, _bannerTotal.ClientSize.Width - _lblJugadasCount.Width - 10);
             _btnSellPrint.Enabled = _plays.Count > 0;
         }
 
