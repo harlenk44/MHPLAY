@@ -25,7 +25,10 @@ function padLine(left: string, right: string, width: number): string {
 function formatEscPosCell(item: Ticket['items'][0], colWidth: number): string {
   const shortName = getShortAnimalName(item.animal_name);
   const left = sanitizeAscii(`#${item.animal_number} ${shortName}`);
-  const right = item.amount.toFixed(2);
+  let right = item.amount.toFixed(2);
+  if (left.length + 1 + right.length > colWidth && Math.abs(item.amount - Math.round(item.amount)) < 0.001) {
+    right = Math.round(item.amount).toString();
+  }
   const space = Math.max(1, colWidth - left.length - right.length);
   if (left.length + right.length >= colWidth) {
     return `${left.slice(0, Math.max(1, colWidth - right.length - 1))} ${right}`;
@@ -39,13 +42,13 @@ function formatEscPosRow(
   colWidth: number,
   totalWidth: number
 ): string {
+  const sep = ' | ';
+  const cellWidth = Math.max(10, Math.floor((totalWidth - (numCols - 1) * sep.length) / numCols));
   const parts: string[] = [];
   for (let i = 0; i < items.length; i++) {
-    const isLastCol = i === numCols - 1;
-    const thisWidth = isLastCol ? totalWidth - (numCols - 1) * colWidth : colWidth;
-    parts.push(formatEscPosCell(items[i], thisWidth));
+    parts.push(formatEscPosCell(items[i], cellWidth || colWidth));
   }
-  return parts.join('');
+  return parts.join(sep);
 }
 
 /**

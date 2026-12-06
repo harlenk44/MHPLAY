@@ -250,69 +250,145 @@ namespace MHplayTaquilla
             get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mhplay-config.ini"); }
         }
 
+        public static string PersistentAppDir
+        {
+            get
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(localAppData))
+                {
+                    localAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                }
+                if (string.IsNullOrWhiteSpace(localAppData))
+                {
+                    localAppData = AppDomain.CurrentDomain.BaseDirectory;
+                }
+                return Path.Combine(localAppData, "MHplay");
+            }
+        }
+
+        public static string StationIdPath
+        {
+            get { return Path.Combine(PersistentAppDir, "station.id"); }
+        }
+
+        private static string ReadPersistentStationId()
+        {
+            try
+            {
+                if (File.Exists(StationIdPath))
+                {
+                    string raw = File.ReadAllText(StationIdPath, Encoding.UTF8);
+                    if (!string.IsNullOrWhiteSpace(raw))
+                    {
+                        return raw.Trim();
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore read errors
+            }
+            return null;
+        }
+
+        private static void WritePersistentStationId(string stationId)
+        {
+            if (string.IsNullOrWhiteSpace(stationId)) return;
+            try
+            {
+                string dir = PersistentAppDir;
+                if (!Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                File.WriteAllText(StationIdPath, stationId.Trim(), new UTF8Encoding(false));
+            }
+            catch
+            {
+                // Ignore write errors
+            }
+        }
+
         public static LocalConfig Load()
         {
             var cfg = new LocalConfig();
             try
             {
-                if (!File.Exists(ConfigPath)) return cfg;
-                foreach (var rawLine in File.ReadAllLines(ConfigPath))
+                if (File.Exists(ConfigPath))
                 {
-                    var line = rawLine.Trim();
-                    if (string.IsNullOrEmpty(line) || line.StartsWith("#") || line.StartsWith(";"))
-                        continue;
-                    int eq = line.IndexOf('=');
-                    if (eq <= 0) continue;
-                    string key = line.Substring(0, eq).Trim();
-                    string val = line.Substring(eq + 1).Trim();
-                    if (key.Equals("ServerUrl", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(val))
-                        cfg.ServerUrl = val.TrimEnd('/');
-                    else if (key.Equals("SupabaseApiKey", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(val))
-                        cfg.SupabaseApiKey = val;
-                    else if (key.Equals("PrinterName", StringComparison.OrdinalIgnoreCase))
-                        cfg.PrinterName = val;
-                    else if (key.Equals("UseRawEscPos", StringComparison.OrdinalIgnoreCase))
-                        cfg.UseRawEscPos = !val.Equals("false", StringComparison.OrdinalIgnoreCase) && val != "0";
-                    else if (key.Equals("LastUsername", StringComparison.OrdinalIgnoreCase))
-                        cfg.LastUsername = val;
-                    else if (key.Equals("DeviceId", StringComparison.OrdinalIgnoreCase))
-                        cfg.DeviceId = val;
+                    foreach (var rawLine in File.ReadAllLines(ConfigPath))
+                    {
+                        var line = rawLine.Trim();
+                        if (string.IsNullOrEmpty(line) || line.StartsWith("#") || line.StartsWith(";"))
+                            continue;
+                        int eq = line.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string key = line.Substring(0, eq).Trim();
+                        string val = line.Substring(eq + 1).Trim();
+                        if (key.Equals("ServerUrl", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(val))
+                            cfg.ServerUrl = val.TrimEnd('/');
+                        else if (key.Equals("SupabaseApiKey", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(val))
+                            cfg.SupabaseApiKey = val;
+                        else if (key.Equals("PrinterName", StringComparison.OrdinalIgnoreCase))
+                            cfg.PrinterName = val;
+                        else if (key.Equals("UseRawEscPos", StringComparison.OrdinalIgnoreCase))
+                            cfg.UseRawEscPos = !val.Equals("false", StringComparison.OrdinalIgnoreCase) && val != "0";
+                        else if (key.Equals("LastUsername", StringComparison.OrdinalIgnoreCase))
+                            cfg.LastUsername = val;
+                        else if (key.Equals("DeviceId", StringComparison.OrdinalIgnoreCase))
+                            cfg.DeviceId = val;
+                    }
                 }
             }
             catch
             {
                 // Ignore read errors, use defaults
             }
+
+            // Priorizar siempre el UUID persistente guardado en %LocalAppData%\MHplay\station.id
+            string persistentId = ReadPersistentStationId();
+            if (!string.IsNullOrWhiteSpace(persistentId))
+            {
+                cfg.DeviceId = persistentId;
+            }
+            else if (!string.IsNullOrWhiteSpace(cfg.DeviceId))
+            {
+                // Migrar un DeviceId existente en mhplay-config.ini hacia station.id
+                WritePersistentStationId(cfg.DeviceId);
+            }
+
             return cfg;
         }
 
         public string EnsureDeviceId()
         {
+            // 1. Verificar siempre si existe el archivo persistente %LocalAppData%\MHplay\station.id
+            string persistentId = ReadPersistentStationId();
+            if (!string.IsNullOrWhiteSpace(persistentId))
+            {
+                DeviceId = persistentId;
+                return DeviceId;
+            }
+
+            // 2. Si existia un identificador heredado en memoria/ini, migrarlo sin cambiarlo
             if (!string.IsNullOrWhiteSpace(DeviceId))
             {
-                return DeviceId.Trim();
+                DeviceId = DeviceId.Trim();
+                WritePersistentStationId(DeviceId);
+                return DeviceId;
             }
-            string machine = (Environment.MachineName ?? "PC").Trim().ToLowerInvariant();
-            var sb = new StringBuilder();
-            foreach (char ch in machine)
-            {
-                if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
-                {
-                    sb.Append(ch);
-                }
-            }
-            string cleanMachine = sb.Length > 0 ? sb.ToString() : "pc";
-            if (cleanMachine.Length > 12)
-            {
-                cleanMachine = cleanMachine.Substring(0, 12);
-            }
-            DeviceId = "win-" + cleanMachine + "-" + Guid.NewGuid().ToString("N").Substring(0, 10);
+
+            // 3. Primera instalacion limpia: generar UUID unico persistente y guardarlo en station.id
+            DeviceId = Guid.NewGuid().ToString();
+            WritePersistentStationId(DeviceId);
             Save();
             return DeviceId;
         }
 
         public void Save()
         {
+            WritePersistentStationId(DeviceId);
             try
             {
                 var lines = new[]

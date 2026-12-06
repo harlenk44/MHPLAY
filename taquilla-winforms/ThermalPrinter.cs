@@ -133,6 +133,10 @@ namespace MHplayTaquilla
             string shortName = GetShortAnimalName(item.animal_name);
             string left = RemoveAccents("#" + (item.animal_number ?? "") + " " + shortName);
             string right = item.amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+            if (left.Length + 1 + right.Length > colWidth && Math.Abs(item.amount - Math.Round(item.amount)) < 0.001)
+            {
+                right = Math.Round(item.amount).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+            }
             int space = colWidth - left.Length - right.Length;
             if (space < 1)
             {
@@ -145,14 +149,15 @@ namespace MHplayTaquilla
 
         private static string FormatCompactRow(List<TicketItem> rowItems, int numCols, int colWidth, int totalWidth)
         {
-            var sb = new StringBuilder();
+            const string sep = " | ";
+            int cellWidth = (totalWidth - (numCols - 1) * sep.Length) / numCols;
+            if (cellWidth < 10) cellWidth = colWidth;
+            var parts = new List<string>();
             for (int i = 0; i < rowItems.Count; i++)
             {
-                bool isLastCol = (i == numCols - 1);
-                int thisWidth = isLastCol ? (totalWidth - (numCols - 1) * colWidth) : colWidth;
-                sb.Append(FormatCompactCell(rowItems[i], thisWidth));
+                parts.Add(FormatCompactCell(rowItems[i], cellWidth));
             }
-            return sb.ToString();
+            return string.Join(sep, parts.ToArray());
         }
 
         private static string PadLine(string left, string right, int width)
