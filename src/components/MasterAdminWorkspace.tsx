@@ -5,6 +5,7 @@ import {
   Building2,
   Eye,
   Flame,
+  Grid2x2,
   Lock,
   LogOut,
   Menu,
@@ -23,6 +24,7 @@ import {
 } from './MasterPremiacionApiModule';
 import {MasterSuperbancaMaestraModule} from './MasterSuperbancaMaestraModule';
 import {MasterSuperbancasModule} from './MasterSuperbancasModule';
+import {ProductsPanel} from './ProductsPanel';
 import {getCaracasCurrentTime, getCaracasTodayISO} from '../shared/resultsParser';
 import {
   RBAC_PERMISSION_CATALOG,
@@ -47,7 +49,8 @@ type MasterTab =
   | 'premiacion'
   | 'superbancas'
   | 'maestras'
-  | 'rbac';
+  | 'rbac'
+  | 'productos';
 
 interface MasterAdminWorkspaceProps {
   currentUser: HierarchyNode;
@@ -542,6 +545,11 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
       id: 'rbac',
       label: 'Matriz de Permisos (RBAC)',
       icon: <Sliders className="h-4 w-4 shrink-0" />,
+    },
+    {
+      id: 'productos',
+      label: 'Catálogo y Figuras (Productos)',
+      icon: <Grid2x2 className="h-4 w-4 shrink-0" />,
     },
   ];
 
@@ -1092,7 +1100,16 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
           {/* TAB 5: SUPERBANCA MAESTRA (SOLO VENTAS) */}
           {activeTab === 'maestras' && <MasterSuperbancaMaestraModule />}
 
-          {/* TAB 6: MATRIZ RBAC */}
+          {/* TAB 7: CATÁLOGO Y FIGURAS DE PRODUCTOS */}
+          {activeTab === 'productos' && (
+            <ProductsPanel
+              products={products}
+              userRole={currentUser.role}
+              currentUserId={currentUser.id}
+              canManageOverride={true}
+              onRefresh={onRefreshWorkspace}
+            />
+          )}
           {activeTab === 'rbac' && (
             <div className="space-y-5">
               <div className="glass-surface rounded-xl border border-white/10 p-4">

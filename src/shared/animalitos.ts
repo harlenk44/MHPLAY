@@ -12,6 +12,7 @@ export interface AnimalitoEntry {
   number: string;
   name: string;
   multiplier?: number;
+  image_url?: string | null;
 }
 
 export interface HierarchyNode {

@@ -114,6 +114,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const [selectedDrawKeys, setSelectedDrawKeys] = useState<string[]>([]);
   const [centerMode, setCenterMode] = useState<CenterMode>('animalitos');
   const [filterProductId, setFilterProductId] = useState<number | 'all'>('all');
+  const [lastInteractedProductId, setLastInteractedProductId] = useState<number | null>(null);
   const [collapsedProductIds, setCollapsedProductIds] = useState<Record<number, boolean>>({});
   const [periodChecks, setPeriodChecks] = useState<{M: boolean; T: boolean; N: boolean}>({
     M: false,
@@ -316,10 +317,14 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
 
   const toggleProductDraws = (openKeys: string[]) => {
     if (openKeys.length === 0) return;
+    const firstOpt = allDrawOptions.find((o) => o.key === openKeys[0]);
     setSelectedDrawKeys((prev) => {
       const allSelected = openKeys.every((k) => prev.includes(k));
       if (allSelected) {
         return prev.filter((k) => !openKeys.includes(k));
+      }
+      if (firstOpt) {
+        setLastInteractedProductId(firstOpt.product.id);
       }
       return Array.from(new Set([...prev, ...openKeys]));
     });
@@ -361,7 +366,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     return activeComboProduct ? getRequiredSelections(activeComboProduct) : 3;
   }, [selectedComboDraws, activeComboProduct]);
 
-  // Determine active board animals: show 0..36, extended (37..99) and any comodines (A/B) for selected/filtered product
+  // Determine active board animals: show exact items and exact count of the selected/filtered product
   const boardModel = useMemo(() => {
     const filteredProduct =
       filterProductId !== 'all'
@@ -371,47 +376,54 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       .filter((o) => selectedDrawKeys.includes(o.key))
       .map((o) => o.product);
     const selectedWithAnimals = selectedProducts.filter((p) => p.animals.length > 0);
+    const lastSelectedProduct =
+      lastInteractedProductId !== null
+        ? selectedWithAnimals.find((p) => p.id === lastInteractedProductId) ?? null
+        : null;
     const prioritizedProduct =
-      (filteredProduct && selectedWithAnimals.some((p) => p.id === filteredProduct.id)
-        ? filteredProduct
-        : null) ??
-      selectedWithAnimals.find((p) => p.animals.length > 38) ??
       filteredProduct ??
+      lastSelectedProduct ??
       selectedWithAnimals[0] ??
-      activeProducts.find((p) => p.animals.length > 0);
+      activeProducts.find((p) => p.animals.length > 0) ??
+      null;
 
     const baseSource: AnimalitoEntry[] =
       prioritizedProduct && prioritizedProduct.animals.length > 0
         ? prioritizedProduct.animals
         : STANDARD_38_ANIMALITOS;
-    const hasExtended = baseSource.length > 38;
 
-    const zero = baseSource.find((a) => a.number === '0') ?? STANDARD_38_ANIMALITOS[0];
-    const doubleZero = baseSource.find((a) => a.number === '00') ?? STANDARD_38_ANIMALITOS[1];
-    const main36 = baseSource.filter((a) => {
+    const zero = baseSource.find((a) => a.number === '0') ?? null;
+    const doubleZero = baseSource.find((a) => a.number === '00') ?? null;
+    const numericEntries = baseSource.filter((a) => {
       if (a.number === '0' || a.number === '00') return false;
-      const n = Number.parseInt(a.number, 10);
-      return /^\d+$/.test(a.number) && !Number.isNaN(n) && n >= 1 && n <= 36;
+      return /^\d+$/.test(a.number.trim());
     });
-    const extras = hasExtended
-      ? baseSource.filter((a) => {
-          const n = Number.parseInt(a.number, 10);
-          return /^\d+$/.test(a.number) && !Number.isNaN(n) && n > 36;
-        })
-      : [];
     const comodines = baseSource.filter(
-      (a) => a.number !== '0' && a.number !== '00' && !/^\d+$/.test(a.number)
+      (a) => a.number !== '0' && a.number !== '00' && !/^\d+$/.test(a.number.trim())
     );
+    const hasImages = baseSource.some((a) => Boolean(a.image_url?.trim()));
 
-    return {zero, doubleZero, main36, extras, comodines};
-  }, [allDrawOptions, selectedDrawKeys, activeProducts, filterProductId]);
+    return {
+      productName: prioritizedProduct?.name ?? 'Tablero',
+      exactCount: baseSource.length,
+      hasImages,
+      zero,
+      doubleZero,
+      mainEntries: numericEntries,
+      comodines,
+    };
+  }, [allDrawOptions, selectedDrawKeys, activeProducts, filterProductId, lastInteractedProductId]);
 
   const toggleDrawKey = (key: string) => {
     const opt = allDrawOptions.find((o) => o.key === key);
     if (!opt || opt.closed) return;
-    setSelectedDrawKeys((prev) =>
-      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
-    );
+    setSelectedDrawKeys((prev) => {
+      const exists = prev.includes(key);
+      if (!exists) {
+        setLastInteractedProductId(opt.product.id);
+      }
+      return exists ? prev.filter((k) => k !== key) : [...prev, key];
+    });
   };
 
   const allOpenChecked =
@@ -1153,63 +1165,116 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
       {/* =====================================================================
-          COLUMN 1: TABLERO DE ANIMALITOS (SOLO NUMEROS Y NOMBRES SIN COLORES)
+          COLUMN 1: TABLERO DE ANIMALITOS POR PRODUCTO (IMAGEN OPCIONAL / SOLO NUMEROS)
           ===================================================================== */}
       <section className="flex flex-col rounded-xl border border-white/15 bg-[#111724] p-2 lg:col-span-4">
-        {/* 0 Delfin & 00 Ballena top neutral row */}
-        <div className="grid grid-cols-2 gap-1.5">
-          {[boardModel.zero, boardModel.doubleZero].map((entry) => {
-            const count = countAnimalInSlip(entry.number);
-            const comboIdx = comboSlots.indexOf(entry.number);
-            return (
-              <button
-                key={entry.number}
-                type="button"
-                onClick={() => handleBoardClick(entry.number)}
-                className={`flex items-center justify-between rounded-md border px-2.5 py-2 text-left transition-colors ${
-                  comboIdx >= 0
-                    ? 'border-amber-400 bg-amber-500/20 text-white ring-1 ring-amber-400/50'
-                    : count > 0
-                    ? 'border-emerald-400 bg-emerald-500/20 text-white'
-                    : 'border-white/10 bg-[#182032] text-slate-100 hover:border-emerald-400/50 hover:bg-[#1f2940]'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="font-mono text-base font-extrabold leading-none text-white tabular-nums">
-                    {entry.number}
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] font-semibold text-slate-300">
-                    {entry.name}
-                  </div>
-                </div>
-                {comboIdx >= 0 ? (
-                  <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-slate-950">
-                    #{comboIdx + 1}
-                  </span>
-                ) : (
-                  count > 0 && (
-                    <span className="font-mono text-xs font-extrabold text-emerald-300 tabular-nums">
-                      x{count}
-                    </span>
-                  )
-                )}
-              </button>
-            );
-          })}
+        <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#151c2e] px-2.5 py-1 text-[11px]">
+          <span className="truncate font-bold text-slate-100">{boardModel.productName}</span>
+          <span className="shrink-0 font-mono font-semibold text-emerald-300 tabular-nums">
+            {boardModel.exactCount} {boardModel.exactCount === 1 ? 'figura' : 'figuras'}
+          </span>
         </div>
+
+        {/* Top 0 / 00 row (solo si el producto seleccionado los incluye) */}
+        {(boardModel.zero || boardModel.doubleZero) && (
+          <div
+            className={`mb-1.5 grid gap-1.5 ${
+              boardModel.zero && boardModel.doubleZero ? 'grid-cols-2' : 'grid-cols-1'
+            }`}
+          >
+            {[boardModel.zero, boardModel.doubleZero]
+              .filter((entry): entry is AnimalitoEntry => Boolean(entry))
+              .map((entry) => {
+                const count = countAnimalInSlip(entry.number);
+                const comboIdx = comboSlots.indexOf(entry.number);
+                const hasImg = Boolean(entry.image_url?.trim());
+                return (
+                  <button
+                    key={entry.number}
+                    type="button"
+                    onClick={() => handleBoardClick(entry.number)}
+                    className={`relative flex transition-colors ${
+                      hasImg
+                        ? 'flex-col items-center justify-center rounded-lg border px-2 py-2 text-center'
+                        : 'items-center justify-between rounded-md border px-2.5 py-2 text-left'
+                    } ${
+                      comboIdx >= 0
+                        ? 'border-amber-400 bg-amber-500/20 text-white ring-1 ring-amber-400/50'
+                        : count > 0
+                        ? 'border-emerald-400 bg-emerald-500/20 text-white'
+                        : 'border-white/10 bg-[#182032] text-slate-100 hover:border-emerald-400/50 hover:bg-[#1f2940]'
+                    }`}
+                  >
+                    {hasImg ? (
+                      <>
+                        <span className="max-w-full truncate text-[9px] font-bold uppercase tracking-wide text-indigo-200">
+                          {entry.name}
+                        </span>
+                        <div className="my-1 h-11 w-11 overflow-hidden rounded-full border-2 border-indigo-400/60 bg-[#0d1322] shadow-md">
+                          <img
+                            src={entry.image_url!}
+                            alt={entry.name}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                        <span className="font-mono text-xs font-extrabold leading-none text-white tabular-nums">
+                          {entry.number}
+                        </span>
+                        {comboIdx >= 0 ? (
+                          <span className="absolute right-1.5 top-1.5 rounded bg-amber-400 px-1 py-0.5 font-mono text-[9px] font-extrabold text-slate-950">
+                            #{comboIdx + 1}
+                          </span>
+                        ) : (
+                          count > 0 && (
+                            <span className="absolute right-1.5 top-1.5 font-mono text-[10px] font-extrabold text-emerald-300 tabular-nums">
+                              x{count}
+                            </span>
+                          )
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="min-w-0">
+                          <div className="font-mono text-base font-extrabold leading-none text-white tabular-nums">
+                            {entry.number}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] font-semibold text-slate-300">
+                            {entry.name}
+                          </div>
+                        </div>
+                        {comboIdx >= 0 ? (
+                          <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-slate-950">
+                            #{comboIdx + 1}
+                          </span>
+                        ) : (
+                          count > 0 && (
+                            <span className="font-mono text-xs font-extrabold text-emerald-300 tabular-nums">
+                              x{count}
+                            </span>
+                          )
+                        )}
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+          </div>
+        )}
 
         {/* Comodines row (e.g. Selva Plus Comodín A 150x / Comodín B 200x) */}
         {boardModel.comodines.length > 0 && (
-          <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+          <div className="mb-1.5 grid grid-cols-2 gap-1.5">
             {boardModel.comodines.map((entry) => {
               const count = countAnimalInSlip(entry.number);
               const comboIdx = comboSlots.indexOf(entry.number);
+              const hasImg = Boolean(entry.image_url?.trim());
               return (
                 <button
                   key={entry.number}
                   type="button"
                   onClick={() => handleBoardClick(entry.number)}
-                  className={`flex items-center justify-between rounded-md border px-2.5 py-2 text-left transition-colors ${
+                  className={`relative flex items-center justify-between rounded-md border px-2.5 py-2 text-left transition-colors ${
                     comboIdx >= 0
                       ? 'border-amber-400 bg-amber-500/20 text-white ring-1 ring-amber-400/50'
                       : count > 0
@@ -1217,17 +1282,27 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                       : 'border-amber-400/35 bg-[#1b2234] text-amber-100 hover:border-amber-300/70 hover:bg-[#232c44]'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-mono text-sm font-extrabold leading-none text-amber-300 tabular-nums">
-                      <span>{entry.number}</span>
-                      {typeof entry.multiplier === 'number' && entry.multiplier > 0 && (
-                        <span className="text-[10px] font-bold text-amber-200/85">
-                          {entry.multiplier}x
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 truncate text-[10px] font-semibold text-slate-200">
-                      {entry.name}
+                  <div className="flex min-w-0 items-center gap-2">
+                    {hasImg && (
+                      <img
+                        src={entry.image_url!}
+                        alt={entry.name}
+                        referrerPolicy="no-referrer"
+                        className="h-8 w-8 shrink-0 rounded-full border border-amber-400/60 bg-[#0d1322] object-cover"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-mono text-sm font-extrabold leading-none text-amber-300 tabular-nums">
+                        <span>{entry.number}</span>
+                        {typeof entry.multiplier === 'number' && entry.multiplier > 0 && (
+                          <span className="text-[10px] font-bold text-amber-200/85">
+                            {entry.multiplier}x
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 truncate text-[10px] font-semibold text-slate-200">
+                        {entry.name}
+                      </div>
                     </div>
                   </div>
                   {comboIdx >= 0 ? (
@@ -1247,18 +1322,23 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           </div>
         )}
 
-        {/* 1..36 (+37-99) 3-column neutral grid */}
-        <div className="mt-1.5 max-h-[600px] flex-1 overflow-y-auto pr-0.5">
+        {/* Exact product grid (01..N) */}
+        <div className="max-h-[600px] flex-1 overflow-y-auto pr-0.5">
           <div className="grid grid-cols-3 gap-1">
-            {[...boardModel.main36, ...boardModel.extras].map((animal) => {
+            {boardModel.mainEntries.map((animal) => {
               const count = countAnimalInSlip(animal.number);
               const comboIdx = comboSlots.indexOf(animal.number);
+              const hasImg = Boolean(animal.image_url?.trim());
               return (
                 <button
                   key={animal.number}
                   type="button"
                   onClick={() => handleBoardClick(animal.number)}
-                  className={`flex items-center justify-between rounded border px-2 py-1.5 text-left transition-colors ${
+                  className={`relative flex transition-colors ${
+                    hasImg
+                      ? 'flex-col items-center justify-center rounded-lg border px-1.5 py-1.5 text-center'
+                      : 'items-center justify-between rounded border px-2 py-1.5 text-left'
+                  } ${
                     comboIdx >= 0
                       ? 'border-amber-400 bg-amber-500/20 text-white ring-1 ring-amber-400/50'
                       : count > 0
@@ -1266,24 +1346,56 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                       : 'border-white/10 bg-[#182032] text-slate-100 hover:border-emerald-400/50 hover:bg-[#1f2940]'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="font-mono text-sm font-extrabold leading-tight text-white tabular-nums">
-                      {animal.number}
-                    </div>
-                    <div className="truncate text-[10px] font-medium leading-tight text-slate-300">
-                      {animal.name}
-                    </div>
-                  </div>
-                  {comboIdx >= 0 ? (
-                    <span className="ml-1 shrink-0 rounded bg-amber-400 px-1 py-0.5 font-mono text-[9px] font-extrabold text-slate-950">
-                      #{comboIdx + 1}
-                    </span>
-                  ) : (
-                    count > 0 && (
-                      <span className="ml-1 shrink-0 font-mono text-[10px] font-extrabold text-emerald-300 tabular-nums">
-                        x{count}
+                  {hasImg ? (
+                    <>
+                      <span className="max-w-full truncate text-[9px] font-bold uppercase leading-tight tracking-wide text-indigo-200">
+                        {animal.name}
                       </span>
-                    )
+                      <div className="my-1 h-10 w-10 overflow-hidden rounded-full border-2 border-indigo-400/55 bg-[#0d1322] shadow-sm">
+                        <img
+                          src={animal.image_url!}
+                          alt={animal.name}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <span className="font-mono text-xs font-extrabold leading-none text-white tabular-nums">
+                        {animal.number}
+                      </span>
+                      {comboIdx >= 0 ? (
+                        <span className="absolute right-1 top-1 rounded bg-amber-400 px-1 py-0.5 font-mono text-[9px] font-extrabold text-slate-950">
+                          #{comboIdx + 1}
+                        </span>
+                      ) : (
+                        count > 0 && (
+                          <span className="absolute right-1 top-1 font-mono text-[10px] font-extrabold text-emerald-300 tabular-nums">
+                            x{count}
+                          </span>
+                        )
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="min-w-0">
+                        <div className="font-mono text-sm font-extrabold leading-tight text-white tabular-nums">
+                          {animal.number}
+                        </div>
+                        <div className="truncate text-[10px] font-medium leading-tight text-slate-300">
+                          {animal.name}
+                        </div>
+                      </div>
+                      {comboIdx >= 0 ? (
+                        <span className="ml-1 shrink-0 rounded bg-amber-400 px-1 py-0.5 font-mono text-[9px] font-extrabold text-slate-950">
+                          #{comboIdx + 1}
+                        </span>
+                      ) : (
+                        count > 0 && (
+                          <span className="ml-1 shrink-0 font-mono text-[10px] font-extrabold text-emerald-300 tabular-nums">
+                            x{count}
+                          </span>
+                        )
+                      )}
+                    </>
                   )}
                 </button>
               );
@@ -1437,7 +1549,10 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => setFilterProductId(p.id)}
+                  onClick={() => {
+                    setFilterProductId(p.id);
+                    setLastInteractedProductId(p.id);
+                  }}
                   className={`rounded px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                     filterProductId === p.id
                       ? 'bg-emerald-500 text-white'

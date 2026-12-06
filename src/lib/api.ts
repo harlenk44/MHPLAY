@@ -286,6 +286,19 @@ export const api = {
           : payload.producto_referencia_id,
     }),
 
+  updateProductAnimals: (
+    id: number,
+    payload: {
+      animals: AnimalitoEntry[];
+      animal_set?: AnimalSet | null;
+    }
+  ) =>
+    rpc<{product: LotteryProduct}>('mhplay_update_product_animals', {
+      p_id: id,
+      p_animals: payload.animals,
+      p_animal_set: payload.animal_set ?? null,
+    }),
+
   getTopes: () => rpc<{topes: TopeJugada[]}>('mhplay_get_topes'),
 
   upsertTope: (payload: {

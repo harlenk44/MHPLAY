@@ -1,7 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace MHplayTaquilla
@@ -144,6 +149,215 @@ namespace MHplayTaquilla
             catch { }
 
             return null;
+        }
+
+        private static readonly object _animalImgLock = new object();
+        private static readonly Dictionary<string, Image> _animalImgCache = new Dictionary<string, Image>(StringComparer.Ordinal);
+        private static readonly HashSet<string> _animalImgFailed = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, List<Control>> _animalImgPending = new Dictionary<string, List<Control>>(StringComparer.Ordinal);
+
+        private static string GetAnimalCacheFilePath(string url)
+        {
+            string baseDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "MHplay",
+                "animal-cache"
+            );
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(url));
+                var sb = new StringBuilder(hash.Length * 2);
+                for (int i = 0; i < hash.Length; i++)
+                {
+                    sb.Append(hash[i].ToString("x2"));
+                }
+                return Path.Combine(baseDir, sb.ToString() + ".img");
+            }
+        }
+
+        private static Image DecodeImageBytesSafe(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return null;
+            using (var ms = new MemoryStream(bytes))
+            using (var src = Image.FromStream(ms))
+            {
+                return new Bitmap(src);
+            }
+        }
+
+        public static Image GetCachedAnimalImage(string imageUrl)
+        {
+            if (string.IsNullOrWhiteSpace(imageUrl)) return null;
+            string key = imageUrl.Trim();
+
+            lock (_animalImgLock)
+            {
+                Image cached;
+                if (_animalImgCache.TryGetValue(key, out cached)) return cached;
+                if (_animalImgFailed.Contains(key)) return null;
+            }
+
+            if (key.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    int commaIdx = key.IndexOf(',');
+                    if (commaIdx > 0 && commaIdx + 1 < key.Length)
+                    {
+                        string b64 = key.Substring(commaIdx + 1).Trim();
+                        byte[] bytes = Convert.FromBase64String(b64);
+                        Image bmp = DecodeImageBytesSafe(bytes);
+                        if (bmp != null)
+                        {
+                            lock (_animalImgLock)
+                            {
+                                if (!_animalImgCache.ContainsKey(key)) _animalImgCache[key] = bmp;
+                                else bmp.Dispose();
+                                return _animalImgCache[key];
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                lock (_animalImgLock) { _animalImgFailed.Add(key); }
+                return null;
+            }
+
+            if (key.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    string cacheFile = GetAnimalCacheFilePath(key);
+                    if (File.Exists(cacheFile))
+                    {
+                        byte[] bytes = File.ReadAllBytes(cacheFile);
+                        Image bmp = DecodeImageBytesSafe(bytes);
+                        if (bmp != null)
+                        {
+                            lock (_animalImgLock)
+                            {
+                                if (!_animalImgCache.ContainsKey(key)) _animalImgCache[key] = bmp;
+                                else bmp.Dispose();
+                                return _animalImgCache[key];
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            return null;
+        }
+
+        public static void RequestAnimalImageAsync(string imageUrl, Control controlToInvalidate)
+        {
+            if (string.IsNullOrWhiteSpace(imageUrl)) return;
+            string key = imageUrl.Trim();
+            if (!key.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !key.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            bool startWorker = false;
+            lock (_animalImgLock)
+            {
+                if (_animalImgCache.ContainsKey(key) || _animalImgFailed.Contains(key)) return;
+                List<Control> waiters;
+                if (_animalImgPending.TryGetValue(key, out waiters))
+                {
+                    if (controlToInvalidate != null && !waiters.Contains(controlToInvalidate))
+                    {
+                        waiters.Add(controlToInvalidate);
+                    }
+                    return;
+                }
+                waiters = new List<Control>();
+                if (controlToInvalidate != null) waiters.Add(controlToInvalidate);
+                _animalImgPending[key] = waiters;
+                startWorker = true;
+            }
+
+            if (!startWorker) return;
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                Image loaded = null;
+                try
+                {
+                    try
+                    {
+                        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                    }
+                    catch { }
+
+                    using (var wc = new WebClient())
+                    {
+                        wc.Headers.Add("User-Agent", "MHplay-Taquilla/1.0");
+                        byte[] bytes = wc.DownloadData(key);
+                        if (bytes != null && bytes.Length > 0 && bytes.Length <= 5 * 1024 * 1024)
+                        {
+                            loaded = DecodeImageBytesSafe(bytes);
+                            if (loaded != null)
+                            {
+                                try
+                                {
+                                    string cacheFile = GetAnimalCacheFilePath(key);
+                                    string dir = Path.GetDirectoryName(cacheFile);
+                                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                                    {
+                                        Directory.CreateDirectory(dir);
+                                    }
+                                    File.WriteAllBytes(cacheFile, bytes);
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    loaded = null;
+                }
+
+                List<Control> callbacks = null;
+                lock (_animalImgLock)
+                {
+                    _animalImgPending.TryGetValue(key, out callbacks);
+                    _animalImgPending.Remove(key);
+                    if (loaded != null)
+                    {
+                        if (!_animalImgCache.ContainsKey(key)) _animalImgCache[key] = loaded;
+                        else loaded.Dispose();
+                    }
+                    else
+                    {
+                        _animalImgFailed.Add(key);
+                    }
+                }
+
+                if (loaded != null && callbacks != null)
+                {
+                    for (int i = 0; i < callbacks.Count; i++)
+                    {
+                        Control ctl = callbacks[i];
+                        if (ctl != null && !ctl.IsDisposed && ctl.IsHandleCreated)
+                        {
+                            try
+                            {
+                                Control capturedCtl = ctl;
+                                capturedCtl.BeginInvoke((MethodInvoker)delegate
+                                {
+                                    if (!capturedCtl.IsDisposed) capturedCtl.Invalidate();
+                                });
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            });
         }
 
         public static Button CreatePrimaryButton(string text, int height = 38)

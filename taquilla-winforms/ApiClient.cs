@@ -581,6 +581,7 @@ namespace MHplayTaquilla
                         var ae = new AnimalitoEntry();
                         ae.number = GetStr(ad, "number", "");
                         ae.name = GetStr(ad, "name", "");
+                        ae.image_url = GetStr(ad, "image_url", GetStr(ad, "imagen_url", null));
                         object multObj;
                         if (ad.TryGetValue("multiplier", out multObj) && multObj != null)
                         {

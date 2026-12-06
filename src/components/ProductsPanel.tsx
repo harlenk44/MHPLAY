@@ -1,9 +1,15 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Download, Layers, PackageCheck, Pencil, Plus, Power, Settings2, X} from 'lucide-react';
+import {Download, Image as ImageIcon, Layers, PackageCheck, Pencil, Plus, Power, Settings2, Trash2, Upload, X} from 'lucide-react';
 import {api, SchemaNotMigratedError} from '../lib/api';
 import {
+  CENTENA_100_ANIMALITOS,
   DEFAULT_DRAW_HOURS_ON_HOUR,
   DEFAULT_SYSTEM_GAME_TYPES,
+  EXTENDED_77_ANIMALITOS,
+  LOTO_CHAIMA_57_ANIMALITOS,
+  MEGA_40_ANIMALITOS,
+  SELVA_PLUS_103_ANIMALITOS,
+  STANDARD_38_ANIMALITOS,
   formatDrawTime12h,
   getProductGameTypeCode,
   getProductGameTypeLabel,
@@ -20,6 +26,51 @@ import {
   type Role,
 } from '../shared/animalitos';
 import {BancaProductosModule} from './BancaProductosModule';
+
+async function fileToCompactPngDataUrl(file: File, size = 96): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error(`No se pudo leer la imagen ${file.name}`));
+      el.src = objectUrl;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Tu navegador no soporta conversión de imagen en canvas.');
+    }
+    ctx.clearRect(0, 0, size, size);
+    const scale = Math.min(size / img.naturalWidth, size / img.naturalHeight);
+    const drawW = img.naturalWidth * scale;
+    const drawH = img.naturalHeight * scale;
+    const dx = (size - drawW) / 2;
+    const dy = (size - drawH) / 2;
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+    return canvas.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function matchAnimalIndexFromFilename(filename: string, list: AnimalitoEntry[]): number {
+  const base = filename.replace(/\.[^.]+$/, '').trim();
+  const leadingMatch = /^([0-9]{1,3}|[A-Za-z])(?:[^0-9A-Za-z]|$)/.exec(base);
+  const token = (leadingMatch ? leadingMatch[1] : base).trim().toUpperCase();
+  const exactIdx = list.findIndex((a) => a.number.trim().toUpperCase() === token);
+  if (exactIdx >= 0) return exactIdx;
+  if (/^\d+$/.test(token) && token !== '0' && token !== '00') {
+    const padded = token.length === 1 ? `0${token}` : token;
+    const padIdx = list.findIndex((a) => a.number.trim().toUpperCase() === padded);
+    if (padIdx >= 0) return padIdx;
+    const stripped = String(Number.parseInt(token, 10));
+    return list.findIndex((a) => a.number.trim() === stripped);
+  }
+  return -1;
+}
 
 interface ProductsPanelProps {
   products: LotteryProduct[];
@@ -54,7 +105,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
   onRefresh,
 }) => {
   const canManage =
-    (userRole === 'ROLE_MASTER_ADMIN' || userRole === 'superbanca') &&
+    userRole === 'ROLE_MASTER_ADMIN' &&
     canManageOverride;
 
   const [gameTypes, setGameTypes] = useState<GameTypeDefinition[]>(DEFAULT_SYSTEM_GAME_TYPES);
@@ -99,6 +150,18 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
   const [editRefProdId, setEditRefProdId] = useState<string>('');
   const [editError, setEditError] = useState<string | null>(null);
   const [editSaving, setEditSaving] = useState(false);
+
+  // Per-Product Figures & Images Modal
+  const [animalsModalProduct, setAnimalsModalProduct] = useState<LotteryProduct | null>(null);
+  const [draftAnimals, setDraftAnimals] = useState<AnimalitoEntry[]>([]);
+  const [newFigNum, setNewFigNum] = useState('');
+  const [newFigName, setNewFigName] = useState('');
+  const [newFigMult, setNewFigMult] = useState('');
+  const [animalsSearch, setAnimalsSearch] = useState('');
+  const [animalsSaving, setAnimalsSaving] = useState(false);
+  const [animalsError, setAnimalsError] = useState<string | null>(null);
+  const [animalsSuccess, setAnimalsSuccess] = useState<string | null>(null);
+  const [animalsSqlNeeded, setAnimalsSqlNeeded] = useState(false);
 
   // Dynamic Game Types Modal
   const [showGameTypesModal, setShowGameTypesModal] = useState(false);
@@ -356,6 +419,157 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
     }
   };
 
+  const openAnimalsModal = (product: LotteryProduct) => {
+    const source =
+      product.animals && product.animals.length > 0
+        ? product.animals
+        : STANDARD_38_ANIMALITOS;
+    setAnimalsModalProduct(product);
+    setDraftAnimals(
+      source.map((a) => ({
+        number: a.number,
+        name: a.name,
+        multiplier: a.multiplier,
+        image_url: a.image_url ?? null,
+      }))
+    );
+    setNewFigNum('');
+    setNewFigName('');
+    setNewFigMult('');
+    setAnimalsSearch('');
+    setAnimalsError(null);
+    setAnimalsSuccess(null);
+    setAnimalsSqlNeeded(false);
+  };
+
+  const applyPresetToDraftAnimals = (presetList: AnimalitoEntry[]) => {
+    const existingImgMap = new Map<string, string>();
+    for (const a of draftAnimals) {
+      if (a.image_url) existingImgMap.set(a.number.trim().toUpperCase(), a.image_url);
+    }
+    setDraftAnimals(
+      presetList.map((a) => ({
+        number: a.number,
+        name: a.name,
+        multiplier: a.multiplier,
+        image_url: existingImgMap.get(a.number.trim().toUpperCase()) ?? null,
+      }))
+    );
+    setAnimalsSuccess(`Plantilla aplicada (${presetList.length} figuras). Guarda los cambios para confirmar.`);
+  };
+
+  const handleAddDraftAnimal = () => {
+    const num = newFigNum.trim();
+    const nm = newFigName.trim() || num;
+    if (!num) {
+      setAnimalsError('Ingresa el número o código de la figura (ej. 01, 37, A).');
+      return;
+    }
+    if (draftAnimals.some((a) => a.number.trim().toUpperCase() === num.toUpperCase())) {
+      setAnimalsError(`Ya existe una figura con el número "${num}".`);
+      return;
+    }
+    const multNum = Number(newFigMult);
+    setDraftAnimals((prev) => [
+      ...prev,
+      {
+        number: num,
+        name: nm,
+        multiplier: Number.isFinite(multNum) && multNum > 0 ? multNum : undefined,
+        image_url: null,
+      },
+    ]);
+    setNewFigNum('');
+    setNewFigName('');
+    setNewFigMult('');
+    setAnimalsError(null);
+  };
+
+  const handleBulkUploadAnimalImages = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setAnimalsError(null);
+    setAnimalsSuccess(null);
+    const updated = draftAnimals.map((a) => ({...a}));
+    let matchedCount = 0;
+    const unmatched: string[] = [];
+
+    for (const file of Array.from(files)) {
+      const idx = matchAnimalIndexFromFilename(file.name, updated);
+      if (idx >= 0) {
+        const dataUrl = await fileToCompactPngDataUrl(file, 96);
+        updated[idx].image_url = dataUrl;
+        matchedCount++;
+      } else {
+        unmatched.push(file.name);
+      }
+    }
+    setDraftAnimals(updated);
+    if (matchedCount > 0) {
+      setAnimalsSuccess(
+        `Se asignaron ${matchedCount} imágenes automáticamente${
+          unmatched.length > 0 ? ` (${unmatched.length} sin coincidencia por número en el nombre)` : ''
+        }. Haz clic en "Guardar Figuras e Imágenes" para aplicar.`
+      );
+    } else {
+      setAnimalsError(
+        'Ningún archivo coincidió por número. Nombra los archivos iniciando con el número (ej. 0.png, 00.png, 01.png o 01-carnero.png).'
+      );
+    }
+  };
+
+  const handleSingleUploadAnimalImage = async (index: number, file: File | undefined) => {
+    if (!file) return;
+    setAnimalsError(null);
+    try {
+      const dataUrl = await fileToCompactPngDataUrl(file, 96);
+      setDraftAnimals((prev) =>
+        prev.map((item, i) => (i === index ? {...item, image_url: dataUrl} : item))
+      );
+    } catch (err) {
+      setAnimalsError(err instanceof Error ? err.message : 'No se pudo procesar la imagen.');
+    }
+  };
+
+  const handleSaveAnimalsModal = async () => {
+    if (!animalsModalProduct) return;
+    const cleaned: AnimalitoEntry[] = draftAnimals
+      .map((a) => ({
+        number: a.number.trim(),
+        name: a.name.trim() || a.number.trim(),
+        ...(typeof a.multiplier === 'number' && a.multiplier > 0 ? {multiplier: a.multiplier} : {}),
+        ...(a.image_url && a.image_url.trim() ? {image_url: a.image_url.trim()} : {}),
+      }))
+      .filter((a) => a.number.length > 0);
+
+    if (cleaned.length === 0) {
+      setAnimalsError('Debe quedar al menos 1 figura o número en el producto.');
+      return;
+    }
+
+    setAnimalsSaving(true);
+    setAnimalsError(null);
+    setAnimalsSuccess(null);
+    setAnimalsSqlNeeded(false);
+
+    try {
+      await api.updateProductAnimals(animalsModalProduct.id, {animals: cleaned});
+      setAnimalsModalProduct(null);
+      await onRefresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudieron guardar las figuras.';
+      if (err instanceof SchemaNotMigratedError || /mhplay_update_product_animals|404|PGRST202/i.test(msg)) {
+        setAnimalsSqlNeeded(true);
+        setAnimalsError(
+          'Falta ejecutar la migración SQL 017 en Supabase para guardar figuras e imágenes por producto.'
+        );
+      } else {
+        setAnimalsError(msg);
+      }
+    } finally {
+      setAnimalsSaving(false);
+    }
+  };
+
   const resetGtForm = () => {
     setEditingGtId(null);
     setGtCode('');
@@ -587,6 +801,10 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
                         {!triple && !terminal && product.animals.length > 0
                           ? ` · ${product.animals.length} figuras`
                           : ''}
+                        {(() => {
+                          const imgCount = product.animals.filter((a) => Boolean(a.image_url)).length;
+                          return imgCount > 0 ? ` · ${imgCount} img` : '';
+                        })()}
                       </div>
                     </td>
                     <td className="px-4 py-3.5 text-right font-mono text-sm font-semibold text-emerald-300 tabular-nums">
@@ -612,7 +830,18 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
                     </td>
                     {canManage && (
                       <td className="px-4 py-3.5 text-right">
-                        <div className="inline-flex items-center gap-2">
+                        <div className="inline-flex items-center gap-1.5">
+                          {!triple && !terminal && (
+                            <button
+                              type="button"
+                              onClick={() => openAnimalsModal(product)}
+                              className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1 text-xs font-medium text-cyan-100 transition-colors hover:bg-cyan-500/25 whitespace-nowrap"
+                              title="Configurar cantidad exacta e imágenes de este producto"
+                            >
+                              <ImageIcon className="h-3 w-3" />
+                              Figuras
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEditModal(product)}
@@ -1353,6 +1582,328 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {animalsModalProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="glass-surface flex max-h-[92vh] w-full max-w-4xl flex-col rounded-xl border border-white/15 p-6 text-slate-100 shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <h3 className="font-display text-lg font-bold text-white">
+                  Figuras e Imágenes — {animalsModalProduct.name} ({animalsModalProduct.code})
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-300">
+                  Cantidad exacta: <span className="font-mono font-bold text-emerald-300">{draftAnimals.length}</span> figuras ·{' '}
+                  <span className="font-mono font-bold text-cyan-300">
+                    {draftAnimals.filter((a) => Boolean(a.image_url)).length}
+                  </span>{' '}
+                  con imagen (las que no tengan imagen se muestran solo con número y nombre).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAnimalsModalProduct(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Toolbar: Bulk upload + presets + search */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0b131b] p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/30">
+                  <Upload className="h-3.5 w-3.5" />
+                  Subir imágenes en lote (ej. 01.png, 02.png...)
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleBulkUploadAnimalImages(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftAnimals((prev) => prev.map((a) => ({...a, image_url: null})));
+                    setAnimalsSuccess('Se quitaron todas las imágenes de la vista previa (solo números).');
+                  }}
+                  className="rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-white/[0.1]"
+                >
+                  Quitar todas las imágenes
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                <span className="mr-1 text-slate-400">Plantillas:</span>
+                {[
+                  {label: '38', list: STANDARD_38_ANIMALITOS},
+                  {label: '40', list: MEGA_40_ANIMALITOS},
+                  {label: '57', list: LOTO_CHAIMA_57_ANIMALITOS},
+                  {label: '77', list: EXTENDED_77_ANIMALITOS},
+                  {label: '100', list: CENTENA_100_ANIMALITOS},
+                  {label: '103', list: SELVA_PLUS_103_ANIMALITOS},
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyPresetToDraftAnimals(preset.list)}
+                    className="rounded border border-white/15 bg-white/[0.05] px-2 py-0.5 font-mono text-slate-200 hover:bg-white/[0.12]"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Add single figure + filter */}
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newFigNum}
+                  onChange={(e) => setNewFigNum(e.target.value)}
+                  placeholder="No. (ej. 37)"
+                  className="w-24 rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 font-mono text-xs text-white"
+                />
+                <input
+                  type="text"
+                  value={newFigName}
+                  onChange={(e) => setNewFigName(e.target.value)}
+                  placeholder="Nombre (ej. Tortuga)"
+                  className="w-40 rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white"
+                />
+                <input
+                  type="number"
+                  value={newFigMult}
+                  onChange={(e) => setNewFigMult(e.target.value)}
+                  placeholder="Mult. opc."
+                  className="w-24 rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 font-mono text-xs text-white"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddDraftAnimal}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/30"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Agregar
+                </button>
+              </div>
+
+              <input
+                type="text"
+                value={animalsSearch}
+                onChange={(e) => setAnimalsSearch(e.target.value)}
+                placeholder="Filtrar número o nombre..."
+                className="w-52 rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
+
+            {/* Figures list */}
+            <div className="mt-3 min-h-0 flex-1 overflow-y-auto rounded-lg border border-white/10 bg-[#0b131b]">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 z-10 border-b border-white/10 bg-[#141e28] text-[11px] font-semibold text-slate-300">
+                  <tr>
+                    <th className="px-3 py-2 w-14">Vista</th>
+                    <th className="px-2 py-2 w-20">Número</th>
+                    <th className="px-2 py-2 w-40">Nombre</th>
+                    <th className="px-2 py-2 w-20">Pago x</th>
+                    <th className="px-2 py-2">URL de Imagen o Archivo Subido</th>
+                    <th className="px-3 py-2 text-right w-40">Acción</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {draftAnimals
+                    .map((item, idx) => ({item, idx}))
+                    .filter(({item}) => {
+                      const q = animalsSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        item.number.toLowerCase().includes(q) ||
+                        item.name.toLowerCase().includes(q)
+                      );
+                    })
+                    .map(({item, idx}) => (
+                      <tr key={`${idx}-${item.number}`} className="hover:bg-white/[0.03]">
+                        <td className="px-3 py-1.5">
+                          {item.image_url ? (
+                            <img
+                              src={item.image_url}
+                              alt={item.name}
+                              referrerPolicy="no-referrer"
+                              className="h-9 w-9 rounded-full border border-cyan-400/50 bg-[#141e28] object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-[#182032] font-mono text-[11px] font-bold text-slate-300">
+                              {item.number}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <input
+                            type="text"
+                            value={item.number}
+                            onChange={(e) =>
+                              setDraftAnimals((prev) =>
+                                prev.map((el, i) =>
+                                  i === idx ? {...el, number: e.target.value} : el
+                                )
+                              )
+                            }
+                            className="w-16 rounded border border-white/15 bg-[#141e28] px-2 py-1 font-mono text-xs text-white"
+                          />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <input
+                            type="text"
+                            value={item.name}
+                            onChange={(e) =>
+                              setDraftAnimals((prev) =>
+                                prev.map((el, i) =>
+                                  i === idx ? {...el, name: e.target.value} : el
+                                )
+                              )
+                            }
+                            className="w-full rounded border border-white/15 bg-[#141e28] px-2 py-1 text-xs text-white"
+                          />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <input
+                            type="number"
+                            value={item.multiplier ?? ''}
+                            placeholder="-"
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              setDraftAnimals((prev) =>
+                                prev.map((el, i) =>
+                                  i === idx
+                                    ? {
+                                        ...el,
+                                        multiplier:
+                                          e.target.value && Number.isFinite(val) && val > 0
+                                            ? val
+                                            : undefined,
+                                      }
+                                    : el
+                                )
+                              );
+                            }}
+                            className="w-16 rounded border border-white/15 bg-[#141e28] px-2 py-1 font-mono text-xs text-white"
+                          />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <input
+                            type="text"
+                            value={
+                              item.image_url?.startsWith('data:')
+                                ? '[Imagen subida lista]'
+                                : item.image_url ?? ''
+                            }
+                            readOnly={Boolean(item.image_url?.startsWith('data:'))}
+                            onChange={(e) =>
+                              setDraftAnimals((prev) =>
+                                prev.map((el, i) =>
+                                  i === idx ? {...el, image_url: e.target.value || null} : el
+                                )
+                              )
+                            }
+                            placeholder="https://... o sube archivo →"
+                            className="w-full rounded border border-white/15 bg-[#141e28] px-2 py-1 font-mono text-[11px] text-slate-200"
+                          />
+                        </td>
+                        <td className="px-3 py-1.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <label className="cursor-pointer rounded border border-cyan-400/35 bg-cyan-500/15 px-2 py-1 text-[11px] font-medium text-cyan-100 hover:bg-cyan-500/25">
+                              Subir
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  void handleSingleUploadAnimalImage(idx, e.target.files?.[0]);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                            {item.image_url && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraftAnimals((prev) =>
+                                    prev.map((el, i) =>
+                                      i === idx ? {...el, image_url: null} : el
+                                    )
+                                  )
+                                }
+                                className="rounded border border-white/15 bg-white/[0.06] px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.12]"
+                              >
+                                Quitar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftAnimals((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="rounded border border-rose-400/30 bg-rose-500/10 p-1 text-rose-300 hover:bg-rose-500/20"
+                              title="Eliminar figura de este producto"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+
+            {animalsError && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+                <span>{animalsError}</span>
+                {animalsSqlNeeded && (
+                  <a
+                    href="/supabase/017_mhplay_product_animals_images.sql"
+                    download="017_mhplay_product_animals_images.sql"
+                    className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 font-semibold text-amber-100 hover:bg-amber-500/30"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Descargar SQL 017
+                  </a>
+                )}
+              </div>
+            )}
+
+            {animalsSuccess && (
+              <div className="mt-3 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200">
+                {animalsSuccess}
+              </div>
+            )}
+
+            <div className="mt-4 flex justify-end gap-3 border-t border-white/10 pt-3">
+              <button
+                type="button"
+                onClick={() => setAnimalsModalProduct(null)}
+                className="rounded-lg border border-white/15 bg-white/[0.06] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/[0.12]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={animalsSaving}
+                onClick={() => void handleSaveAnimalsModal()}
+                className="btn-emerald rounded-lg border border-emerald-400/30 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+              >
+                {animalsSaving ? 'Guardando...' : 'Guardar Figuras e Imágenes'}
+              </button>
             </div>
           </div>
         </div>

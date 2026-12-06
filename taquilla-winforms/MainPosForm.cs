@@ -55,6 +55,15 @@ namespace MHplayTaquilla
             }
         }
 
+        private class AnimalTileButton : Button
+        {
+            public AnimalTileButton()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+        }
+
         private class GroupUiRef
         {
             public int ProductId;
@@ -99,9 +108,11 @@ namespace MHplayTaquilla
 
         // 3-Column POS Controls
         private TableLayoutPanel _posGrid;
+        private Label _lblBoardProductInfo;
         private TableLayoutPanel _tblZeroRow;
         private Panel _boardScrollHost;
         private TableLayoutPanel _tblAnimals;
+        private int _lastInteractedProductId;
 
         private TextBox _txtQuickNumber;
         private TextBox _txtAmount;
@@ -409,6 +420,26 @@ namespace MHplayTaquilla
             };
             _posGrid.Controls.Add(leftCard, 0, 0);
 
+            Panel boardHeader = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 24,
+                BackColor = Color.FromArgb(22, 29, 46),
+                Padding = new Padding(4, 0, 4, 0),
+                Margin = new Padding(0, 0, 0, 4)
+            };
+            _lblBoardProductInfo = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = "Tablero · 38 figuras",
+                ForeColor = Theme.EmeraldText,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true
+            };
+            boardHeader.Controls.Add(_lblBoardProductInfo);
+            leftCard.Controls.Add(boardHeader);
+
             // Top 0 & 00 Row
             _tblZeroRow = new TableLayoutPanel
             {
@@ -684,7 +715,16 @@ namespace MHplayTaquilla
             };
             _cmbFilterLottery.SelectedIndexChanged += delegate
             {
-                if (!_suppressDrawEvents) RenderDrawChecklist();
+                if (!_suppressDrawEvents)
+                {
+                    ProductFilterItem sel = _cmbFilterLottery.SelectedItem as ProductFilterItem;
+                    if (sel != null && sel.Id > 0)
+                    {
+                        _lastInteractedProductId = sel.Id;
+                    }
+                    RenderDrawChecklist();
+                    RenderAnimalBoard();
+                }
             };
             filterRow3.Controls.Add(_cmbFilterLottery);
             _cmbFilterLottery.BringToFront();
@@ -2156,6 +2196,10 @@ namespace MHplayTaquilla
                         }
                     }
                     _suppressDrawEvents = false;
+                    if (!everyChecked)
+                    {
+                        _lastInteractedProductId = grpRef.ProductId;
+                    }
                     SyncGroupHeaderVisuals(grpRef);
                     SyncGlobalDrawCheckboxes();
                     UpdateComboBuilderUi();
@@ -2189,8 +2233,15 @@ namespace MHplayTaquilla
                         chk.CheckedChanged += delegate
                         {
                             if (_suppressDrawEvents || captured.Closed) return;
-                            if (chk.Checked) _selectedDrawKeys.Add(captured.Key);
-                            else _selectedDrawKeys.Remove(captured.Key);
+                            if (chk.Checked)
+                            {
+                                _selectedDrawKeys.Add(captured.Key);
+                                _lastInteractedProductId = captured.Product.id;
+                            }
+                            else
+                            {
+                                _selectedDrawKeys.Remove(captured.Key);
+                            }
                             SyncGroupHeaderVisuals(grpRef);
                             SyncGlobalDrawCheckboxes();
                             UpdateComboBuilderUi();
@@ -2263,44 +2314,68 @@ namespace MHplayTaquilla
             RenderAnimalBoard();
         }
 
-        private List<AnimalitoEntry> GetActiveBoardAnimals()
+        private LotteryProduct GetActiveBoardProduct()
         {
-            LotteryProduct refProd = null;
-            foreach (DrawOption opt in _allDrawOptions)
+            int filterProdId = 0;
+            if (_cmbFilterLottery != null)
             {
-                if (_selectedDrawKeys.Contains(opt.Key) && opt.Product.animals != null && opt.Product.animals.Count > 38)
-                {
-                    refProd = opt.Product;
-                    break;
-                }
+                ProductFilterItem filterItem = _cmbFilterLottery.SelectedItem as ProductFilterItem;
+                if (filterItem != null) filterProdId = filterItem.Id;
             }
-            if (refProd == null)
-            {
-                foreach (DrawOption opt in _allDrawOptions)
-                {
-                    if (_selectedDrawKeys.Contains(opt.Key) && opt.Product.animals != null && opt.Product.animals.Count > 0)
-                    {
-                        refProd = opt.Product;
-                        break;
-                    }
-                }
-            }
-            if (refProd == null)
+
+            if (filterProdId > 0)
             {
                 foreach (LotteryProduct p in _products)
                 {
-                    if (p.animals != null && p.animals.Count > 0)
+                    if (p.id == filterProdId && p.animals != null && p.animals.Count > 0)
                     {
-                        refProd = p;
-                        break;
+                        return p;
                     }
                 }
             }
-            if (refProd != null && refProd.animals != null && refProd.animals.Count > 0)
+
+            if (_lastInteractedProductId > 0)
             {
-                return refProd.animals;
+                foreach (DrawOption opt in _allDrawOptions)
+                {
+                    if (opt.Product.id == _lastInteractedProductId &&
+                        _selectedDrawKeys.Contains(opt.Key) &&
+                        opt.Product.animals != null && opt.Product.animals.Count > 0)
+                    {
+                        return opt.Product;
+                    }
+                }
             }
 
+            foreach (DrawOption opt in _allDrawOptions)
+            {
+                if (_selectedDrawKeys.Contains(opt.Key) && opt.Product.animals != null && opt.Product.animals.Count > 0)
+                {
+                    return opt.Product;
+                }
+            }
+
+            foreach (LotteryProduct p in _products)
+            {
+                if (ProductMatchesMode(p, _centerMode) && p.animals != null && p.animals.Count > 0)
+                {
+                    return p;
+                }
+            }
+
+            foreach (LotteryProduct p in _products)
+            {
+                if (p.animals != null && p.animals.Count > 0)
+                {
+                    return p;
+                }
+            }
+
+            return null;
+        }
+
+        private List<AnimalitoEntry> BuildFallback38Animals()
+        {
             var fallback = new List<AnimalitoEntry>();
             fallback.Add(new AnimalitoEntry { number = "0", name = "Delfin" });
             fallback.Add(new AnimalitoEntry { number = "00", name = "Ballena" });
@@ -2313,28 +2388,60 @@ namespace MHplayTaquilla
             return fallback;
         }
 
+        private List<AnimalitoEntry> GetActiveBoardAnimals()
+        {
+            LotteryProduct refProd = GetActiveBoardProduct();
+            if (refProd != null && refProd.animals != null && refProd.animals.Count > 0)
+            {
+                return refProd.animals;
+            }
+            return BuildFallback38Animals();
+        }
+
         private void RenderAnimalBoard()
         {
-            List<AnimalitoEntry> animals = GetActiveBoardAnimals();
+            LotteryProduct activeProd = GetActiveBoardProduct();
+            List<AnimalitoEntry> animals = (activeProd != null && activeProd.animals != null && activeProd.animals.Count > 0)
+                ? activeProd.animals
+                : BuildFallback38Animals();
+
+            bool hasAnyImage = false;
+            foreach (AnimalitoEntry a in animals)
+            {
+                if (!string.IsNullOrWhiteSpace(a.image_url))
+                {
+                    hasAnyImage = true;
+                    break;
+                }
+            }
+
+            if (_lblBoardProductInfo != null)
+            {
+                string prodLabel = activeProd != null ? activeProd.name : "Tablero Estándar";
+                _lblBoardProductInfo.Text = prodLabel + " · " + animals.Count + " figuras";
+            }
 
             _tblZeroRow.SuspendLayout();
             _tblZeroRow.Controls.Clear();
+            _tblZeroRow.ColumnStyles.Clear();
             _tblAnimals.SuspendLayout();
             _tblAnimals.Controls.Clear();
             _tblAnimals.RowStyles.Clear();
 
+            var zeroList = new List<AnimalitoEntry>();
             var mainList = new List<AnimalitoEntry>();
-            int zeroCol = 0;
 
             foreach (AnimalitoEntry a in animals)
             {
                 if (a.number == "0" || a.number == "00")
                 {
-                    if (zeroCol < 2)
+                    if (zeroList.Count < 2)
                     {
-                        Button zb = CreateAnimalTileButton(a);
-                        _tblZeroRow.Controls.Add(zb, zeroCol, 0);
-                        zeroCol++;
+                        zeroList.Add(a);
+                    }
+                    else
+                    {
+                        mainList.Add(a);
                     }
                 }
                 else
@@ -2343,17 +2450,44 @@ namespace MHplayTaquilla
                 }
             }
 
+            if (zeroList.Count == 0)
+            {
+                _tblZeroRow.ColumnCount = 1;
+                _tblZeroRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                _tblZeroRow.Visible = false;
+                _tblZeroRow.Height = 0;
+            }
+            else if (zeroList.Count == 1)
+            {
+                _tblZeroRow.ColumnCount = 1;
+                _tblZeroRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                _tblZeroRow.Height = hasAnyImage ? 76 : 50;
+                _tblZeroRow.Visible = true;
+                _tblZeroRow.Controls.Add(CreateAnimalTileButton(zeroList[0], hasAnyImage), 0, 0);
+            }
+            else
+            {
+                _tblZeroRow.ColumnCount = 2;
+                _tblZeroRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+                _tblZeroRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+                _tblZeroRow.Height = hasAnyImage ? 76 : 50;
+                _tblZeroRow.Visible = true;
+                _tblZeroRow.Controls.Add(CreateAnimalTileButton(zeroList[0], hasAnyImage), 0, 0);
+                _tblZeroRow.Controls.Add(CreateAnimalTileButton(zeroList[1], hasAnyImage), 1, 0);
+            }
+
             int rows = (int)Math.Ceiling(mainList.Count / 3.0);
+            float rowHeight = hasAnyImage ? 78f : 48f;
             _tblAnimals.RowCount = Math.Max(1, rows);
             for (int r = 0; r < rows; r++)
             {
-                _tblAnimals.RowStyles.Add(new RowStyle(SizeType.Absolute, 48f));
+                _tblAnimals.RowStyles.Add(new RowStyle(SizeType.Absolute, rowHeight));
             }
 
             for (int i = 0; i < mainList.Count; i++)
             {
                 AnimalitoEntry a = mainList[i];
-                Button b = CreateAnimalTileButton(a);
+                Button b = CreateAnimalTileButton(a, hasAnyImage);
                 _tblAnimals.Controls.Add(b, i % 3, i / 3);
             }
 
@@ -2635,7 +2769,7 @@ namespace MHplayTaquilla
             RenderAnimalBoard();
         }
 
-        private Button CreateAnimalTileButton(AnimalitoEntry a)
+        private Button CreateAnimalTileButton(AnimalitoEntry a, bool boardHasImages)
         {
             int countInSlip = 0;
             foreach (DraftPlay p in _plays)
@@ -2663,11 +2797,13 @@ namespace MHplayTaquilla
                 ? Theme.AmberText
                 : (countInSlip > 0 ? Theme.Emerald : Color.FromArgb(46, 56, 80));
 
-            Button btn = new Button
+            bool hasImage = !string.IsNullOrWhiteSpace(captured.image_url);
+
+            Button btn = new AnimalTileButton
             {
                 Dock = DockStyle.Fill,
                 Margin = new Padding(1),
-                Padding = new Padding(4, 2, 4, 2),
+                Padding = hasImage ? new Padding(0) : new Padding(4, 2, 4, 2),
                 FlatStyle = FlatStyle.Flat,
                 UseCompatibleTextRendering = true,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -2675,10 +2811,133 @@ namespace MHplayTaquilla
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 8f, FontStyle.Bold),
                 Cursor = Cursors.Hand,
-                Text = captured.number + badgeText + Environment.NewLine + displayName
+                Text = hasImage ? "" : (captured.number + badgeText + Environment.NewLine + displayName)
             };
             btn.FlatAppearance.BorderColor = border;
             btn.FlatAppearance.BorderSize = 1;
+
+            if (hasImage)
+            {
+                Theme.RequestAnimalImageAsync(captured.image_url, btn);
+                btn.Paint += delegate(object sender, PaintEventArgs pe)
+                {
+                    Graphics g = pe.Graphics;
+                    int w = btn.ClientSize.Width;
+                    int h = btn.ClientSize.Height;
+                    if (w <= 4 || h <= 4) return;
+
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+                    Color cardBg = comboIdx >= 0
+                        ? Color.FromArgb(72, 52, 18)
+                        : (countInSlip > 0 ? Theme.EmeraldBg : Color.FromArgb(27, 29, 54));
+                    using (var bgBrush = new SolidBrush(cardBg))
+                    {
+                        g.FillRectangle(bgBrush, 0, 0, w, h);
+                    }
+
+                    using (var borderPen = new Pen(border, (comboIdx >= 0 || countInSlip > 0) ? 2f : 1f))
+                    {
+                        g.DrawRectangle(borderPen, 0, 0, w - 1, h - 1);
+                    }
+
+                    string topName = (displayName ?? "").ToUpperInvariant();
+                    using (var nameFont = new Font("Segoe UI", 6.8f, FontStyle.Bold))
+                    {
+                        TextRenderer.DrawText(
+                            g,
+                            topName,
+                            nameFont,
+                            new Rectangle(2, 2, w - 4, 13),
+                            Color.FromArgb(226, 232, 240),
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
+                        );
+                    }
+
+                    int diameter = Math.Max(26, Math.Min(42, Math.Min(w - 14, h - 32)));
+                    int cx = (w - diameter) / 2;
+                    int cy = Math.Max(15, (h - diameter) / 2 - 1);
+                    Rectangle circleRect = new Rectangle(cx, cy, diameter, diameter);
+
+                    using (var discBrush = new SolidBrush(Color.FromArgb(14, 18, 34)))
+                    {
+                        g.FillEllipse(discBrush, circleRect);
+                    }
+
+                    Image img = Theme.GetCachedAnimalImage(captured.image_url);
+                    if (img != null)
+                    {
+                        GraphicsState saved = g.Save();
+                        using (var gp = new GraphicsPath())
+                        {
+                            gp.AddEllipse(circleRect);
+                            g.SetClip(gp);
+                            g.DrawImage(img, circleRect);
+                        }
+                        g.Restore(saved);
+                    }
+                    else
+                    {
+                        Theme.RequestAnimalImageAsync(captured.image_url, btn);
+                        using (var fallbackFont = new Font("Segoe UI", 8.5f, FontStyle.Bold))
+                        {
+                            TextRenderer.DrawText(
+                                g,
+                                captured.number ?? "",
+                                fallbackFont,
+                                circleRect,
+                                Color.FromArgb(148, 163, 184),
+                                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
+                            );
+                        }
+                    }
+
+                    Color ringColor = comboIdx >= 0
+                        ? Theme.AmberText
+                        : (countInSlip > 0 ? Theme.Emerald : Color.FromArgb(139, 92, 246));
+                    using (var ringPen = new Pen(ringColor, (comboIdx >= 0 || countInSlip > 0) ? 2f : 1.5f))
+                    {
+                        g.DrawEllipse(ringPen, circleRect);
+                    }
+
+                    using (var numFont = new Font("Consolas", 8.5f, FontStyle.Bold))
+                    {
+                        TextRenderer.DrawText(
+                            g,
+                            captured.number ?? "",
+                            numFont,
+                            new Rectangle(2, h - 16, w - 4, 15),
+                            comboIdx >= 0 ? Theme.AmberText : Color.White,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
+                        );
+                    }
+
+                    if (comboIdx >= 0 || countInSlip > 0)
+                    {
+                        string tag = comboIdx >= 0 ? ("#" + (comboIdx + 1)) : ("x" + countInSlip);
+                        Color tagBg = comboIdx >= 0 ? Color.FromArgb(217, 119, 6) : Theme.EmeraldDark;
+                        int pillW = Math.Max(22, tag.Length * 7 + 8);
+                        Rectangle pillRect = new Rectangle(w - pillW - 3, 3, pillW, 14);
+                        using (var pillBrush = new SolidBrush(tagBg))
+                        {
+                            g.FillRectangle(pillBrush, pillRect);
+                        }
+                        using (var tagFont = new Font("Segoe UI", 6.8f, FontStyle.Bold))
+                        {
+                            TextRenderer.DrawText(
+                                g,
+                                tag,
+                                tagFont,
+                                pillRect,
+                                Color.White,
+                                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
+                            );
+                        }
+                    }
+                };
+            }
+
             btn.Click += delegate
             {
                 if (IsComboModeActive())
