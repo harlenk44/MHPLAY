@@ -69,6 +69,16 @@ namespace MHplayTaquilla
             return null;
         }
 
+        private static bool IsVirtualNonRawPrinter(string printerName)
+        {
+            if (string.IsNullOrWhiteSpace(printerName)) return false;
+            string upper = printerName.ToUpperInvariant();
+            return upper.Contains("PDF") ||
+                   upper.Contains("XPS") ||
+                   upper.Contains("ONENOTE") ||
+                   upper.Contains("FAX");
+        }
+
         public static void PrintTicket(Ticket ticket, ServerPrinterSettings settings, LocalConfig localCfg)
         {
             string printerName = ResolvePrinterName(localCfg != null ? localCfg.PrinterName : null);
@@ -78,7 +88,7 @@ namespace MHplayTaquilla
             }
 
             int copies = (settings != null && settings.copies >= 1 && settings.copies <= 5) ? settings.copies : 1;
-            bool rawEscPos = localCfg == null || localCfg.UseRawEscPos;
+            bool rawEscPos = (localCfg == null || localCfg.UseRawEscPos) && !IsVirtualNonRawPrinter(printerName);
 
             for (int c = 0; c < copies; c++)
             {
@@ -107,6 +117,40 @@ namespace MHplayTaquilla
                     if (ch >= 32 && ch <= 126) sb.Append(ch);
                     else if (ch == '\n' || ch == '\r') sb.Append(ch);
                 }
+            }
+            return sb.ToString();
+        }
+
+        private static string GetShortAnimalName(string name)
+        {
+            string clean = RemoveAccents(name ?? "").Trim().ToUpperInvariant();
+            if (clean.Length <= 3) return clean;
+            return clean.Substring(0, 3);
+        }
+
+        private static string FormatCompactCell(TicketItem item, int colWidth)
+        {
+            string shortName = GetShortAnimalName(item.animal_name);
+            string left = RemoveAccents("#" + (item.animal_number ?? "") + " " + shortName);
+            string right = item.amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+            int space = colWidth - left.Length - right.Length;
+            if (space < 1)
+            {
+                int maxLeft = Math.Max(1, colWidth - right.Length - 1);
+                if (left.Length > maxLeft) left = left.Substring(0, maxLeft);
+                space = Math.Max(1, colWidth - left.Length - right.Length);
+            }
+            return left + new string(' ', space) + right;
+        }
+
+        private static string FormatCompactRow(List<TicketItem> rowItems, int numCols, int colWidth, int totalWidth)
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < rowItems.Count; i++)
+            {
+                bool isLastCol = (i == numCols - 1);
+                int thisWidth = isLastCol ? (totalWidth - (numCols - 1) * colWidth) : colWidth;
+                sb.Append(FormatCompactCell(rowItems[i], thisWidth));
             }
             return sb.ToString();
         }
@@ -199,6 +243,10 @@ namespace MHplayTaquilla
                 }
             }
 
+            bool isCompact = ticket.items != null && ticket.items.Count >= 3;
+            int numCols = width >= 48 ? 3 : 2;
+            int colWidth = width / numCols;
+
             foreach (string gKey in order)
             {
                 addBytes(new byte[] { 0x1B, 0x45, 0x01 });
@@ -207,41 +255,84 @@ namespace MHplayTaquilla
                     addLine(hLine);
                 }
                 addBytes(new byte[] { 0x1B, 0x45, 0x00 });
-                foreach (TicketItem item in groups[gKey])
-                {
-                    bool isMulti = (item.selections != null && item.selections.Count > 1) ||
-                                   string.Equals(item.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase);
-                    bool showTag = !string.IsNullOrWhiteSpace(item.game_type_code) &&
-                                   !string.Equals(item.game_type_code, "ANIMALITOS", StringComparison.OrdinalIgnoreCase);
-                    string tag = string.Equals(item.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase)
-                        ? "TRIPLETA"
-                        : (item.game_type_code ?? "");
-                    string prefix = showTag ? ("[" + tag + "] ") : "";
-                    string right = FormatHelpers.FormatMoney(item.amount, ticket.currency);
-                    string winnerSuffix = item.is_winner == 1 ? " *GANO*" : "";
 
-                    if (isMulti)
+                if (isCompact)
+                {
+                    var rowItems = new List<TicketItem>();
+                    foreach (TicketItem item in groups[gKey])
                     {
-                        string headline = prefix + "#" + (item.animal_number ?? "") + winnerSuffix;
-                        addLine(PadLine(headline, right, width));
-                        if (!string.IsNullOrWhiteSpace(item.animal_name))
+                        bool isMulti = (item.selections != null && item.selections.Count > 1) ||
+                                       string.Equals(item.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase);
+                        if (isMulti)
                         {
-                            string detail = "  " + item.animal_name + " (" + item.payout_multiplier.ToString("0.##") + "x)";
-                            foreach (string wLine in WrapLine(detail, width))
+                            if (rowItems.Count > 0)
+                            {
+                                addLine(FormatCompactRow(rowItems, numCols, colWidth, width));
+                                rowItems.Clear();
+                            }
+                            string headline = "[TRIPLETA] #" + (item.animal_number ?? "") + (item.is_winner == 1 ? " *GANO*" : "");
+                            addLine(PadLine(headline, FormatHelpers.FormatMoney(item.amount, ticket.currency), width));
+                            if (!string.IsNullOrWhiteSpace(item.animal_name))
+                            {
+                                string detail = "  " + item.animal_name + " (" + item.payout_multiplier.ToString("0.##") + "x)";
+                                foreach (string wLine in WrapLine(detail, width)) addLine(wLine);
+                            }
+                            string valLine = "  Vigencia: 11 sorteos desde " + FormatHelpers.FormatDrawTime12h(item.draw_time);
+                            foreach (string wLine in WrapLine(valLine, width)) addLine(wLine);
+                        }
+                        else
+                        {
+                            rowItems.Add(item);
+                            if (rowItems.Count == numCols)
+                            {
+                                addLine(FormatCompactRow(rowItems, numCols, colWidth, width));
+                                rowItems.Clear();
+                            }
+                        }
+                    }
+                    if (rowItems.Count > 0)
+                    {
+                        addLine(FormatCompactRow(rowItems, numCols, colWidth, width));
+                    }
+                }
+                else
+                {
+                    foreach (TicketItem item in groups[gKey])
+                    {
+                        bool isMulti = (item.selections != null && item.selections.Count > 1) ||
+                                       string.Equals(item.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase);
+                        bool showTag = !string.IsNullOrWhiteSpace(item.game_type_code) &&
+                                       !string.Equals(item.game_type_code, "ANIMALITOS", StringComparison.OrdinalIgnoreCase);
+                        string tag = string.Equals(item.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase)
+                            ? "TRIPLETA"
+                            : (item.game_type_code ?? "");
+                        string prefix = showTag ? ("[" + tag + "] ") : "";
+                        string right = FormatHelpers.FormatMoney(item.amount, ticket.currency);
+                        string winnerSuffix = item.is_winner == 1 ? " *GANO*" : "";
+
+                        if (isMulti)
+                        {
+                            string headline = prefix + "#" + (item.animal_number ?? "") + winnerSuffix;
+                            addLine(PadLine(headline, right, width));
+                            if (!string.IsNullOrWhiteSpace(item.animal_name))
+                            {
+                                string detail = "  " + item.animal_name + " (" + item.payout_multiplier.ToString("0.##") + "x)";
+                                foreach (string wLine in WrapLine(detail, width))
+                                {
+                                    addLine(wLine);
+                                }
+                            }
+                            string valLine = "  Vigencia: 11 sorteos desde " + FormatHelpers.FormatDrawTime12h(item.draw_time);
+                            foreach (string wLine in WrapLine(valLine, width))
                             {
                                 addLine(wLine);
                             }
                         }
-                        string valLine = "  Vigencia: 11 sorteos desde " + FormatHelpers.FormatDrawTime12h(item.draw_time);
-                        foreach (string wLine in WrapLine(valLine, width))
+                        else
                         {
-                            addLine(wLine);
+                            string left = prefix + "#" + (item.animal_number ?? "") + " " + (item.animal_name ?? "") + winnerSuffix;
+                            addLine(PadLine(left, right, width));
                         }
-                    }
-                    else
-                    {
-                        string left = prefix + "#" + (item.animal_number ?? "") + " " + (item.animal_name ?? "") + winnerSuffix;
-                        addLine(PadLine(left, right, width));
                     }
                 }
             }
@@ -355,41 +446,112 @@ namespace MHplayTaquilla
             lines.Add(PadLine("FECHA:", created, cols));
             lines.Add(divider);
 
+            var groups = new Dictionary<string, List<TicketItem>>();
+            var order = new List<string>();
             if (ticket.items != null)
             {
                 foreach (TicketItem item in ticket.items)
                 {
-                    bool isMulti = (item.selections != null && item.selections.Count > 1) ||
-                                   string.Equals(item.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase);
-                    bool showTag = !string.IsNullOrWhiteSpace(item.game_type_code) &&
-                                   !string.Equals(item.game_type_code, "ANIMALITOS", StringComparison.OrdinalIgnoreCase);
-                    string tag = string.Equals(item.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase)
-                        ? "TRIPLETA"
-                        : (item.game_type_code ?? "");
-                    string prefix = showTag ? ("[" + tag + "] ") : "";
-                    string right = FormatHelpers.FormatMoney(item.amount, ticket.currency);
-                    string winnerSuffix = item.is_winner == 1 ? " *GANO*" : "";
-
-                    lines.Add((item.product_code ?? "") + " " + FormatHelpers.FormatDrawTime12h(item.draw_time));
-                    if (isMulti)
+                    string gKey = (item.product_name ?? "") + " | " + FormatHelpers.FormatDrawTime12h(item.draw_time);
+                    if (!groups.ContainsKey(gKey))
                     {
-                        lines.Add(PadLine(prefix + "#" + (item.animal_number ?? "") + winnerSuffix, right, cols));
-                        if (!string.IsNullOrWhiteSpace(item.animal_name))
+                        groups[gKey] = new List<TicketItem>();
+                        order.Add(gKey);
+                    }
+                    groups[gKey].Add(item);
+                }
+            }
+
+            bool isCompact = ticket.items != null && ticket.items.Count >= 3;
+            int numCols = cols >= 46 ? 3 : 2;
+            int colWidth = cols / numCols;
+
+            foreach (string gKey in order)
+            {
+                foreach (string hLine in WrapLine(gKey, cols))
+                {
+                    lines.Add(hLine);
+                }
+
+                if (isCompact)
+                {
+                    var rowItems = new List<TicketItem>();
+                    foreach (TicketItem item in groups[gKey])
+                    {
+                        bool isMulti = (item.selections != null && item.selections.Count > 1) ||
+                                       string.Equals(item.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase);
+                        if (isMulti)
                         {
-                            foreach (string wLine in WrapLine("  " + item.animal_name + " (" + item.payout_multiplier.ToString("0.##") + "x)", cols))
+                            if (rowItems.Count > 0)
+                            {
+                                lines.Add(FormatCompactRow(rowItems, numCols, colWidth, cols));
+                                rowItems.Clear();
+                            }
+                            string headline = "[TRIPLETA] #" + (item.animal_number ?? "") + (item.is_winner == 1 ? " *GANO*" : "");
+                            lines.Add(PadLine(headline, FormatHelpers.FormatMoney(item.amount, ticket.currency), cols));
+                            if (!string.IsNullOrWhiteSpace(item.animal_name))
+                            {
+                                foreach (string wLine in WrapLine("  " + item.animal_name + " (" + item.payout_multiplier.ToString("0.##") + "x)", cols))
+                                {
+                                    lines.Add(wLine);
+                                }
+                            }
+                            string valLine = "  Vigencia: 11 sorteos desde " + FormatHelpers.FormatDrawTime12h(item.draw_time);
+                            foreach (string wLine in WrapLine(valLine, cols))
                             {
                                 lines.Add(wLine);
                             }
                         }
-                        string valLine = "  Vigencia: 11 sorteos desde " + FormatHelpers.FormatDrawTime12h(item.draw_time);
-                        foreach (string wLine in WrapLine(valLine, cols))
+                        else
                         {
-                            lines.Add(wLine);
+                            rowItems.Add(item);
+                            if (rowItems.Count == numCols)
+                            {
+                                lines.Add(FormatCompactRow(rowItems, numCols, colWidth, cols));
+                                rowItems.Clear();
+                            }
                         }
                     }
-                    else
+                    if (rowItems.Count > 0)
                     {
-                        lines.Add(PadLine(prefix + "#" + (item.animal_number ?? "") + " " + (item.animal_name ?? "") + winnerSuffix, right, cols));
+                        lines.Add(FormatCompactRow(rowItems, numCols, colWidth, cols));
+                    }
+                }
+                else
+                {
+                    foreach (TicketItem item in groups[gKey])
+                    {
+                        bool isMulti = (item.selections != null && item.selections.Count > 1) ||
+                                       string.Equals(item.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase);
+                        bool showTag = !string.IsNullOrWhiteSpace(item.game_type_code) &&
+                                       !string.Equals(item.game_type_code, "ANIMALITOS", StringComparison.OrdinalIgnoreCase);
+                        string tag = string.Equals(item.game_type_code, "TRIPLETAS", StringComparison.OrdinalIgnoreCase)
+                            ? "TRIPLETA"
+                            : (item.game_type_code ?? "");
+                        string prefix = showTag ? ("[" + tag + "] ") : "";
+                        string right = FormatHelpers.FormatMoney(item.amount, ticket.currency);
+                        string winnerSuffix = item.is_winner == 1 ? " *GANO*" : "";
+
+                        if (isMulti)
+                        {
+                            lines.Add(PadLine(prefix + "#" + (item.animal_number ?? "") + winnerSuffix, right, cols));
+                            if (!string.IsNullOrWhiteSpace(item.animal_name))
+                            {
+                                foreach (string wLine in WrapLine("  " + item.animal_name + " (" + item.payout_multiplier.ToString("0.##") + "x)", cols))
+                                {
+                                    lines.Add(wLine);
+                                }
+                            }
+                            string valLine = "  Vigencia: 11 sorteos desde " + FormatHelpers.FormatDrawTime12h(item.draw_time);
+                            foreach (string wLine in WrapLine(valLine, cols))
+                            {
+                                lines.Add(wLine);
+                            }
+                        }
+                        else
+                        {
+                            lines.Add(PadLine(prefix + "#" + (item.animal_number ?? "") + " " + (item.animal_name ?? "") + winnerSuffix, right, cols));
+                        }
                     }
                 }
             }
@@ -401,6 +563,10 @@ namespace MHplayTaquilla
                 lines.Add(PadLine("PREMIO:", FormatHelpers.FormatMoney(ticket.total_prize, ticket.currency), cols));
             }
             lines.Add(divider);
+            if (settings == null || settings.show_qr == 1)
+            {
+                lines.Add("[" + (ticket.serial ?? "") + " / " + (ticket.verification_code ?? "") + "]");
+            }
             lines.Add(footer);
 
             PrintDocument pd = new PrintDocument();
@@ -468,7 +634,7 @@ namespace MHplayTaquilla
             addLine("Fecha de impresion: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
             addBytes(new byte[] { 0x1D, 0x56, 0x41, 0x03 }); // Cut
 
-            bool rawEscPos = localCfg == null || localCfg.UseRawEscPos;
+            bool rawEscPos = (localCfg == null || localCfg.UseRawEscPos) && !IsVirtualNonRawPrinter(printerName);
             if (rawEscPos)
             {
                 SendRawBytesToPrinter(printerName, bytes.ToArray(), "MHplay Reporte de Venta");

@@ -3839,12 +3839,14 @@ namespace MHplayTaquilla
                 agency_name = _user.name,
                 agency_code = _user.code,
                 currency = "Bs.",
-                total_amount = 120,
+                total_amount = 190,
                 created_at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                 items = new List<TicketItem>
                 {
                     new TicketItem { product_name = "Guacharo Activo", product_code = "GA", draw_time = "11:00", animal_number = "75", animal_name = "Guacharo", amount = 50 },
-                    new TicketItem { product_name = "Lotto Activo", product_code = "LA", draw_time = "12:00", animal_number = "05", animal_name = "Leon", amount = 70 }
+                    new TicketItem { product_name = "Lotto Activo", product_code = "LA", draw_time = "12:00", animal_number = "05", animal_name = "Leon", amount = 70 },
+                    new TicketItem { product_name = "Lotto Activo", product_code = "LA", draw_time = "12:00", animal_number = "12", animal_name = "Caballo", amount = 30 },
+                    new TicketItem { product_name = "Lotto Activo", product_code = "LA", draw_time = "12:00", animal_number = "24", animal_name = "Iguana", amount = 40 }
                 }
             };
 
