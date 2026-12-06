@@ -197,8 +197,6 @@ namespace MHplayTaquilla
             string divider = new string('-', width);
             string title = (settings != null && !string.IsNullOrWhiteSpace(settings.header_title))
                 ? settings.header_title : "MHPLAY TAQUILLA";
-            string subtitle = (settings != null && !string.IsNullOrWhiteSpace(settings.header_subtitle))
-                ? settings.header_subtitle : "Taquilla Oficial de Animalitos";
             string footer = (settings != null && !string.IsNullOrWhiteSpace(settings.footer_note))
                 ? settings.footer_note : "Conserve su ticket. Valido por 3 dias.";
 
@@ -218,7 +216,6 @@ namespace MHplayTaquilla
             addLine(title.ToUpperInvariant());
             addBytes(new byte[] { 0x1D, 0x21, 0x00 });
             addBytes(new byte[] { 0x1B, 0x45, 0x00 });
-            addLine(subtitle);
             addLine(divider);
 
             // Left align ticket metadata
@@ -354,10 +351,6 @@ namespace MHplayTaquilla
 
             // Footer centered
             addBytes(new byte[] { 0x1B, 0x61, 0x01 });
-            if (settings == null || settings.show_qr == 1)
-            {
-                addLine("[" + (ticket.serial ?? "") + " / " + (ticket.verification_code ?? "") + "]");
-            }
             addLine(footer);
             addLine("");
             addLine("");
@@ -435,13 +428,10 @@ namespace MHplayTaquilla
 
             string title = (settings != null && !string.IsNullOrWhiteSpace(settings.header_title))
                 ? settings.header_title : "MHPLAY TAQUILLA";
-            string subtitle = (settings != null && !string.IsNullOrWhiteSpace(settings.header_subtitle))
-                ? settings.header_subtitle : "Taquilla Oficial de Animalitos";
             string footer = (settings != null && !string.IsNullOrWhiteSpace(settings.footer_note))
                 ? settings.footer_note : "Conserve su ticket. Valido por 3 dias.";
 
             lines.Add(title.ToUpperInvariant());
-            lines.Add(subtitle);
             lines.Add(divider);
             lines.Add(PadLine("SERIAL:", ticket.serial ?? "", cols));
             lines.Add(PadLine("PIN:", ticket.verification_code ?? "", cols));
@@ -568,10 +558,6 @@ namespace MHplayTaquilla
                 lines.Add(PadLine("PREMIO:", FormatHelpers.FormatMoney(ticket.total_prize, ticket.currency), cols));
             }
             lines.Add(divider);
-            if (settings == null || settings.show_qr == 1)
-            {
-                lines.Add("[" + (ticket.serial ?? "") + " / " + (ticket.verification_code ?? "") + "]");
-            }
             lines.Add(footer);
 
             PrintDocument pd = new PrintDocument();

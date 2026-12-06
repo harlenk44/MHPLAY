@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Win32;
 
 namespace MHplayTaquilla
 {
@@ -272,6 +274,107 @@ namespace MHplayTaquilla
             get { return Path.Combine(PersistentAppDir, "station.id"); }
         }
 
+        private const string RegistrySubKeyPath = "Software\\MHplay";
+        private const string RegistryValueName = "StationId";
+
+        private static string ReadRegistryStationId()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RegistrySubKeyPath))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue(RegistryValueName);
+                        if (val != null)
+                        {
+                            string s = val.ToString().Trim();
+                            if (!string.IsNullOrEmpty(s)) return s;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore registry read errors
+            }
+            return null;
+        }
+
+        private static void WriteRegistryStationId(string stationId)
+        {
+            if (string.IsNullOrWhiteSpace(stationId)) return;
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RegistrySubKeyPath))
+                {
+                    if (key != null)
+                    {
+                        key.SetValue(RegistryValueName, stationId.Trim(), RegistryValueKind.String);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore registry write errors
+            }
+        }
+
+        private static string GetWindowsMachineGuid()
+        {
+            RegistryView[] views = new[] { RegistryView.Registry64, RegistryView.Registry32 };
+            foreach (RegistryView view in views)
+            {
+                try
+                {
+                    using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                    using (RegistryKey subKey = baseKey.OpenSubKey("SOFTWARE\\Microsoft\\Cryptography"))
+                    {
+                        if (subKey != null)
+                        {
+                            object val = subKey.GetValue("MachineGuid");
+                            if (val != null)
+                            {
+                                string s = val.ToString().Trim();
+                                if (!string.IsNullOrEmpty(s)) return s;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Try next registry view
+                }
+            }
+            return null;
+        }
+
+        private static string GenerateDeterministicMachineStationId()
+        {
+            string machineGuid = GetWindowsMachineGuid();
+            string machineName = "";
+            try { machineName = Environment.MachineName ?? ""; } catch { }
+
+            if (string.IsNullOrEmpty(machineGuid) && string.IsNullOrEmpty(machineName))
+            {
+                return Guid.NewGuid().ToString();
+            }
+
+            string seed = !string.IsNullOrEmpty(machineGuid)
+                ? ("MHPLAY-STATION-V1|" + machineGuid.ToUpperInvariant())
+                : ("MHPLAY-STATION-V1|" + machineName.ToUpperInvariant() + "|" + (Environment.UserName ?? "").ToUpperInvariant());
+
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(seed));
+                byte[] guidBytes = new byte[16];
+                Array.Copy(hash, 0, guidBytes, 0, 16);
+                guidBytes[7] = (byte)((guidBytes[7] & 0x0F) | 0x50);
+                guidBytes[8] = (byte)((guidBytes[8] & 0x3F) | 0x80);
+                return new Guid(guidBytes).ToString();
+            }
+        }
+
         private static string ReadPersistentStationId()
         {
             try
@@ -281,7 +384,9 @@ namespace MHplayTaquilla
                     string raw = File.ReadAllText(StationIdPath, Encoding.UTF8);
                     if (!string.IsNullOrWhiteSpace(raw))
                     {
-                        return raw.Trim();
+                        string id = raw.Trim();
+                        WriteRegistryStationId(id);
+                        return id;
                     }
                 }
             }
@@ -289,12 +394,21 @@ namespace MHplayTaquilla
             {
                 // Ignore read errors
             }
+
+            string regId = ReadRegistryStationId();
+            if (!string.IsNullOrWhiteSpace(regId))
+            {
+                WritePersistentStationId(regId);
+                return regId;
+            }
             return null;
         }
 
         private static void WritePersistentStationId(string stationId)
         {
             if (string.IsNullOrWhiteSpace(stationId)) return;
+            string cleanId = stationId.Trim();
+            WriteRegistryStationId(cleanId);
             try
             {
                 string dir = PersistentAppDir;
@@ -302,7 +416,7 @@ namespace MHplayTaquilla
                 {
                     Directory.CreateDirectory(dir);
                 }
-                File.WriteAllText(StationIdPath, stationId.Trim(), new UTF8Encoding(false));
+                File.WriteAllText(StationIdPath, cleanId, new UTF8Encoding(false));
             }
             catch
             {
@@ -379,8 +493,8 @@ namespace MHplayTaquilla
                 return DeviceId;
             }
 
-            // 3. Primera instalacion limpia: generar UUID unico persistente y guardarlo en station.id
-            DeviceId = Guid.NewGuid().ToString();
+            // 3. Primera instalacion limpia: generar UUID deterministico basado en el hardware/Windows de esta PC
+            DeviceId = GenerateDeterministicMachineStationId();
             WritePersistentStationId(DeviceId);
             Save();
             return DeviceId;

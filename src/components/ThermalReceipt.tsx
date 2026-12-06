@@ -17,35 +17,6 @@ interface ThermalReceiptProps {
   isPrintMount?: boolean;
 }
 
-/**
- * Deterministic visual barcode SVG derived from the ticket serial + verification code
- * so thermal printers render sharp high-contrast bars without external requests.
- */
-const ReceiptBarcode: React.FC<{code: string}> = ({code}) => {
-  const bars: number[] = [];
-  for (let i = 0; i < code.length; i++) {
-    const charCode = code.charCodeAt(i);
-    bars.push((charCode % 3) + 1);
-    bars.push(((charCode >> 2) % 2) + 1);
-  }
-  let x = 4;
-  return (
-    <svg
-      viewBox={`0 0 ${Math.max(160, bars.length * 4 + 12)} 34`}
-      className="mx-auto h-9 w-full max-w-[180px]"
-      aria-label={`Código ${code}`}
-    >
-      {bars.map((w, idx) => {
-        const currentX = x;
-        x += w + 1.6;
-        return idx % 2 === 0 ? (
-          <rect key={idx} x={currentX} y={2} width={w} height={30} fill="#000000" />
-        ) : null;
-      })}
-    </svg>
-  );
-};
-
 export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
   ticket,
   settings,
@@ -91,9 +62,6 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
         )}
         {ticket.agency_telefono_contacto && (
           <div className="text-[9px]">TEL: {ticket.agency_telefono_contacto}</div>
-        )}
-        {settings.header_subtitle && (
-          <div className="mt-0.5 text-[10px]">{settings.header_subtitle}</div>
         )}
         <div className="mt-0.5 text-[10px]">
           {ticket.agency_name} ({ticket.agency_code})
@@ -278,15 +246,6 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
           </div>
         )}
       </div>
-
-      {settings.show_qr === 1 && (
-        <div className="border-b border-dashed border-slate-900 py-2 text-center">
-          <ReceiptBarcode code={`${ticket.serial}-${ticket.verification_code}`} />
-          <div className="mt-1 text-[9px] tracking-widest tabular-nums">
-            {ticket.serial} · {ticket.verification_code}
-          </div>
-        </div>
-      )}
 
       <div className="pt-2 text-center text-[10px]">
         {settings.footer_note || 'Conserve su ticket. Valido por 3 dias.'}

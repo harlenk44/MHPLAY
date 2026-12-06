@@ -86,9 +86,6 @@ export function buildEscPosReceipt(ticket: Ticket, settings: PrinterSettings): U
   if (ticket.agency_telefono_contacto) {
     pushText(`TEL: ${ticket.agency_telefono_contacto}`);
   }
-  if (settings.header_subtitle) {
-    pushText(settings.header_subtitle);
-  }
   pushText(`${ticket.agency_name} (${ticket.agency_code})`);
   pushText(divider);
 
