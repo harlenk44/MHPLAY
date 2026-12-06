@@ -20,6 +20,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 CloseApplicationsFilter=MHplay-Taquilla.exe
+SetupIconFile=app.ico
 UninstallDisplayIcon={app}\MHplay-Taquilla.exe
 
 [Languages]

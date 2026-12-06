@@ -216,6 +216,8 @@ namespace MHplayTaquilla
             BackColor = Color.FromArgb(20, 23, 36);
             ForeColor = Theme.TextPrimary;
             Font = Theme.FontBody;
+            Icon appIcon = Theme.LoadAppIcon();
+            if (appIcon != null) Icon = appIcon;
 
             // Top Bar
             Panel topBar = new Panel

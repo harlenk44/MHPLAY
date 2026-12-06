@@ -37,6 +37,8 @@ namespace MHplayTaquilla
             BackColor = Theme.BgCanvas;
             ForeColor = Theme.TextPrimary;
             Font = Theme.FontBody;
+            Icon appIcon = Theme.LoadAppIcon();
+            if (appIcon != null) Icon = appIcon;
 
             _toolTip = new ToolTip();
 

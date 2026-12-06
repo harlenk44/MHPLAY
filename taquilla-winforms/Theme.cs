@@ -48,6 +48,39 @@ namespace MHplayTaquilla
 
         private static Image _cachedLogo;
         private static Image _cachedUpdateIcon;
+        private static Icon _cachedAppIcon;
+
+        public static Icon LoadAppIcon()
+        {
+            if (_cachedAppIcon != null) return _cachedAppIcon;
+
+            try
+            {
+                Icon assoc = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (assoc != null)
+                {
+                    _cachedAppIcon = assoc;
+                    return _cachedAppIcon;
+                }
+            }
+            catch { }
+
+            try
+            {
+                var asm = Assembly.GetExecutingAssembly();
+                using (var stream = asm.GetManifestResourceStream("MHplayTaquilla.app.ico"))
+                {
+                    if (stream != null)
+                    {
+                        _cachedAppIcon = new Icon(stream);
+                        return _cachedAppIcon;
+                    }
+                }
+            }
+            catch { }
+
+            return null;
+        }
 
         public static Image LoadLogo()
         {

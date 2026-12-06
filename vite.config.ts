@@ -167,6 +167,7 @@ export default defineConfig(() => {
             'MHplay-Taquilla-Setup.iss',
             'COMPILAR-EXE-WINDOWS.bat',
             'LEEME.txt',
+            'app.ico',
             'logo.png',
             'update_icon.png',
           ];

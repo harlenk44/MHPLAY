@@ -2308,6 +2308,7 @@ app.get('/api/downloads/taquilla-win7.zip', (_req, res) => {
     'MHplay-Taquilla-Setup.iss',
     'COMPILAR-EXE-WINDOWS.bat',
     'LEEME.txt',
+    'app.ico',
     'logo.png',
     'update_icon.png',
   ];
