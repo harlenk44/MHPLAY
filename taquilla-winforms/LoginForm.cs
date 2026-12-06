@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace MHplayTaquilla
@@ -11,6 +12,10 @@ namespace MHplayTaquilla
         private TextBox _txtPass;
         private Button _btnLogin;
         private Label _lblError;
+        private PictureBox _btnUpdateIcon;
+        private Label _lblUpdateCaption;
+        private ToolTip _toolTip;
+        private bool _checkingUpdate;
 
         public ApiClient AuthenticatedClient { get; private set; }
         public HierarchyNode AuthenticatedUser { get; private set; }
@@ -33,6 +38,19 @@ namespace MHplayTaquilla
             ForeColor = Theme.TextPrimary;
             Font = Theme.FontBody;
 
+            _toolTip = new ToolTip();
+
+            // Version label top-left
+            Label lblVersion = new Label
+            {
+                Text = "v" + BuildInfo.AppVersion,
+                Location = new Point(16, 14),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                ForeColor = Theme.TextMuted
+            };
+            Controls.Add(lblVersion);
+
             // Logo MHplay
             PictureBox picLogo = new PictureBox
             {
@@ -47,6 +65,58 @@ namespace MHplayTaquilla
                 picLogo.Image = logo;
             }
             Controls.Add(picLogo);
+
+            // Update button top-right (cyan icon)
+            _btnUpdateIcon = new PictureBox
+            {
+                Size = new Size(46, 46),
+                Location = new Point(ClientSize.Width - 74, 16),
+                SizeMode = PictureBoxSizeMode.StretchImage,
+                BackColor = Theme.BgSurface,
+                BorderStyle = BorderStyle.FixedSingle,
+                Cursor = Cursors.Hand
+            };
+            Image updImg = Theme.LoadUpdateIcon();
+            if (updImg != null)
+            {
+                _btnUpdateIcon.Image = updImg;
+            }
+            else
+            {
+                _btnUpdateIcon.Paint += delegate(object sender, PaintEventArgs pe)
+                {
+                    using (Font f = new Font("Segoe UI", 16f, FontStyle.Bold))
+                    using (Brush b = new SolidBrush(Color.FromArgb(56, 189, 248)))
+                    {
+                        pe.Graphics.DrawString("↻", f, b, 9f, 6f);
+                    }
+                };
+            }
+            _btnUpdateIcon.MouseEnter += delegate
+            {
+                _btnUpdateIcon.BackColor = Color.FromArgb(20, 42, 62);
+            };
+            _btnUpdateIcon.MouseLeave += delegate
+            {
+                _btnUpdateIcon.BackColor = Theme.BgSurface;
+            };
+            _btnUpdateIcon.Click += async delegate { await CheckUpdateFromLoginAsync(false); };
+            _toolTip.SetToolTip(_btnUpdateIcon, "Buscar actualizacion de MHplay Taquilla");
+            Controls.Add(_btnUpdateIcon);
+
+            _lblUpdateCaption = new Label
+            {
+                Text = "Actualizar",
+                Location = new Point(ClientSize.Width - 94, 65),
+                Size = new Size(86, 18),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(56, 189, 248),
+                Cursor = Cursors.Hand
+            };
+            _lblUpdateCaption.Click += async delegate { await CheckUpdateFromLoginAsync(false); };
+            _toolTip.SetToolTip(_lblUpdateCaption, "Buscar actualizacion de MHplay Taquilla");
+            Controls.Add(_lblUpdateCaption);
 
             // Card container
             Panel card = new Panel
@@ -132,11 +202,130 @@ namespace MHplayTaquilla
 
             AcceptButton = _btnLogin;
 
-            Shown += delegate
+            Shown += async delegate
             {
                 if (string.IsNullOrWhiteSpace(_txtUser.Text)) _txtUser.Focus();
                 else _txtPass.Focus();
+                await CheckUpdateFromLoginAsync(true);
             };
+        }
+
+        private async Task CheckUpdateFromLoginAsync(bool silent)
+        {
+            if (_checkingUpdate) return;
+            _checkingUpdate = true;
+
+            if (!silent)
+            {
+                _lblUpdateCaption.ForeColor = Theme.AmberText;
+                _lblUpdateCaption.Text = "Buscando...";
+                _btnUpdateIcon.Enabled = false;
+            }
+
+            try
+            {
+                UpdateCheckResult check = await UpdateChecker.CheckForUpdateAsync(_config);
+                if (IsDisposed) return;
+
+                if (!check.SourceConfigured)
+                {
+                    _lblUpdateCaption.ForeColor = Color.FromArgb(56, 189, 248);
+                    _lblUpdateCaption.Text = "Actualizar";
+                    if (!silent)
+                    {
+                        MessageBox.Show(
+                            "Esta copia fue compilada localmente (v" + check.CurrentVersion + ").\n\nPara recibir actualizaciones automaticas, instala MHplay-Taquilla-Setup.exe desde MHplay o GitHub Releases.",
+                            "Actualizacion MHplay Taquilla",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Information
+                        );
+                    }
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(check.ErrorMessage))
+                {
+                    _lblUpdateCaption.ForeColor = Color.FromArgb(56, 189, 248);
+                    _lblUpdateCaption.Text = "Actualizar";
+                    if (!silent)
+                    {
+                        MessageBox.Show(
+                            "No se pudo verificar actualizaciones:\n\n" + check.ErrorMessage,
+                            "Actualizacion MHplay Taquilla",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning
+                        );
+                    }
+                    return;
+                }
+
+                if (!check.HasUpdate)
+                {
+                    _lblUpdateCaption.ForeColor = Theme.EmeraldText;
+                    _lblUpdateCaption.Text = "Al dia";
+                    if (!silent)
+                    {
+                        MessageBox.Show(
+                            "Tu taquilla ya cuenta con la version mas reciente (v" + check.CurrentVersion + ").",
+                            "Actualizacion MHplay Taquilla",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Information
+                        );
+                    }
+                    return;
+                }
+
+                _lblUpdateCaption.ForeColor = Theme.EmeraldText;
+                _lblUpdateCaption.Text = "Nueva v" + check.LatestVersion;
+                _toolTip.SetToolTip(_btnUpdateIcon, "Hay una nueva version disponible: v" + check.LatestVersion);
+
+                if (silent) return;
+
+                DialogResult ans = MessageBox.Show(
+                    "Hay una nueva version disponible de MHplay Taquilla:\n\n" +
+                    "  Version instalada: v" + check.CurrentVersion + "\n" +
+                    "  Nueva version:     v" + check.LatestVersion + "\n\n" +
+                    "Deseas descargar e instalar la actualizacion ahora?\n" +
+                    "(Tu impresora, configuracion y estacion vinculada se conservaran intactas).",
+                    "Actualizar MHplay Taquilla",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question
+                );
+
+                if (ans != DialogResult.Yes) return;
+
+                _lblUpdateCaption.ForeColor = Theme.AmberText;
+                _lblUpdateCaption.Text = "Bajando...";
+
+                string installerPath = await UpdateChecker.DownloadInstallerAsync(check);
+                if (IsDisposed) return;
+
+                UpdateChecker.LaunchSilentInstaller(installerPath);
+                Application.Exit();
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || Disposing) return;
+                _lblUpdateCaption.ForeColor = Color.FromArgb(56, 189, 248);
+                _lblUpdateCaption.Text = "Actualizar";
+                if (!silent)
+                {
+                    MessageBox.Show(
+                        "No se pudo descargar el instalador:\n\n" + ex.Message,
+                        "Error al actualizar",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error
+                    );
+                }
+            }
+            finally
+            {
+                _checkingUpdate = false;
+                if (!_btnUpdateIcon.IsDisposed)
+                {
+                    _btnUpdateIcon.Enabled = true;
+                }
+            }
         }
 
         private async void OnLoginClick(object sender, EventArgs e)

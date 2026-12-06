@@ -47,6 +47,7 @@ namespace MHplayTaquilla
         public static readonly Font FontBigTotal = new Font("Consolas", 16f, FontStyle.Bold);
 
         private static Image _cachedLogo;
+        private static Image _cachedUpdateIcon;
 
         public static Image LoadLogo()
         {
@@ -73,6 +74,38 @@ namespace MHplayTaquilla
                 {
                     _cachedLogo = Image.FromFile(localFile);
                     return _cachedLogo;
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
+        public static Image LoadUpdateIcon()
+        {
+            if (_cachedUpdateIcon != null) return _cachedUpdateIcon;
+
+            try
+            {
+                var asm = Assembly.GetExecutingAssembly();
+                using (var stream = asm.GetManifestResourceStream("MHplayTaquilla.update_icon.png"))
+                {
+                    if (stream != null)
+                    {
+                        _cachedUpdateIcon = Image.FromStream(stream);
+                        return _cachedUpdateIcon;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                string localFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "update_icon.png");
+                if (File.Exists(localFile))
+                {
+                    _cachedUpdateIcon = Image.FromFile(localFile);
+                    return _cachedUpdateIcon;
                 }
             }
             catch { }

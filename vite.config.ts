@@ -168,6 +168,7 @@ export default defineConfig(() => {
             'COMPILAR-EXE-WINDOWS.bat',
             'LEEME.txt',
             'logo.png',
+            'update_icon.png',
           ];
 
           const entries: {name: string; data: Buffer; mtime: Date}[] = [];

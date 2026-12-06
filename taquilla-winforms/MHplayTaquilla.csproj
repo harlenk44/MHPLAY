@@ -22,6 +22,9 @@
     <EmbeddedResource Include="logo.png">
       <LogicalName>MHplayTaquilla.logo.png</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="update_icon.png">
+      <LogicalName>MHplayTaquilla.update_icon.png</LogicalName>
+    </EmbeddedResource>
     <None Update="mhplay-config.ini">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

@@ -36,7 +36,7 @@ echo Compilador encontrado: %CSC%
 echo Compilando MHplay-Taquilla.exe ...
 echo.
 
-"%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu32bitpreferred /out:MHplay-Taquilla.exe /resource:logo.png,MHplayTaquilla.logo.png /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll AssemblyInfo.cs BuildInfo.cs Program.cs Models.cs Theme.cs ApiClient.cs ThermalPrinter.cs UpdateChecker.cs LoginForm.cs MainPosForm.cs > compilar-log.txt 2>&1
+"%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu32bitpreferred /out:MHplay-Taquilla.exe /resource:logo.png,MHplayTaquilla.logo.png /resource:update_icon.png,MHplayTaquilla.update_icon.png /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll AssemblyInfo.cs BuildInfo.cs Program.cs Models.cs Theme.cs ApiClient.cs ThermalPrinter.cs UpdateChecker.cs LoginForm.cs MainPosForm.cs > compilar-log.txt 2>&1
 
 if errorlevel 1 (
   type compilar-log.txt

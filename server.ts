@@ -2309,6 +2309,7 @@ app.get('/api/downloads/taquilla-win7.zip', (_req, res) => {
     'COMPILAR-EXE-WINDOWS.bat',
     'LEEME.txt',
     'logo.png',
+    'update_icon.png',
   ];
 
   const entries: {name: string; data: Buffer}[] = [];
