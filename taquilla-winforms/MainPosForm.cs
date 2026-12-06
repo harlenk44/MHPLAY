@@ -677,6 +677,43 @@ namespace MHplayTaquilla
             filterRow2.Controls.Add(_chkPeriodT);
             filterRow2.Controls.Add(_chkPeriodN);
 
+            Button btnClearDraws = new Button
+            {
+                Text = "Limpiar",
+                Location = new Point(122, 4),
+                Height = 22,
+                Width = 64,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(70, 24, 38),
+                ForeColor = Color.FromArgb(253, 164, 175),
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnClearDraws.FlatAppearance.BorderColor = Color.FromArgb(244, 63, 94);
+            btnClearDraws.FlatAppearance.BorderSize = 1;
+            btnClearDraws.Click += delegate
+            {
+                _suppressDrawEvents = true;
+                _selectedDrawKeys.Clear();
+                _chkPeriodM.Checked = false;
+                _chkPeriodT.Checked = false;
+                _chkPeriodN.Checked = false;
+                if (_chkAllDraws != null) _chkAllDraws.Checked = false;
+                foreach (CheckBox chk in _drawCheckboxes.Values)
+                {
+                    if (chk != null && chk.Enabled) chk.Checked = false;
+                }
+                foreach (GroupUiRef grp in _groupRefs.Values)
+                {
+                    SyncGroupHeaderVisuals(grp);
+                }
+                _suppressDrawEvents = false;
+                SyncGlobalDrawCheckboxes();
+                UpdateComboBuilderUi();
+                RenderAnimalBoard();
+            };
+            filterRow2.Controls.Add(btnClearDraws);
+
             _dtpPosDate = new DateTimePicker
             {
                 Dock = DockStyle.Right,
@@ -1891,7 +1928,7 @@ namespace MHplayTaquilla
                 return string.CompareOrdinal(a.DrawTime, b.DrawTime);
             });
 
-            // Keep existing open selections or auto-select first open draw in active mode
+            // Mantener solo selecciones explícitas del usuario (vacío por defecto)
             var validSelected = new HashSet<string>();
             foreach (DrawOption opt in _allDrawOptions)
             {
@@ -1901,21 +1938,7 @@ namespace MHplayTaquilla
                 }
             }
             _selectedDrawKeys.Clear();
-            if (validSelected.Count > 0)
-            {
-                foreach (string k in validSelected) _selectedDrawKeys.Add(k);
-            }
-            else
-            {
-                foreach (DrawOption opt in _allDrawOptions)
-                {
-                    if (!opt.Closed && ProductMatchesMode(opt.Product, _centerMode))
-                    {
-                        _selectedDrawKeys.Add(opt.Key);
-                        break;
-                    }
-                }
-            }
+            foreach (string k in validSelected) _selectedDrawKeys.Add(k);
         }
 
         private void SetCenterMode(string mode)

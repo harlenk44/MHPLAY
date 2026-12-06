@@ -1512,6 +1512,18 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                   {period}
                 </label>
               ))}
+              {selectedDrawKeys.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedDrawKeys([]);
+                    setPeriodChecks({M: false, T: false, N: false});
+                  }}
+                  className="rounded bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/35 transition-colors"
+                >
+                  Limpiar horarios ({selectedDrawKeys.length})
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5">
