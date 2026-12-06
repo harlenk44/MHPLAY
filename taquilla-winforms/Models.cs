@@ -236,6 +236,7 @@ namespace MHplayTaquilla
         public bool UseRawEscPos { get; set; }
         public string LastUsername { get; set; }
         public string DeviceId { get; set; }
+        public string UpdateUrl { get; set; }
 
         public LocalConfig()
         {
@@ -245,6 +246,7 @@ namespace MHplayTaquilla
             UseRawEscPos = true;
             LastUsername = "";
             DeviceId = "";
+            UpdateUrl = "";
         }
 
         private static string ConfigPath
@@ -452,6 +454,8 @@ namespace MHplayTaquilla
                             cfg.LastUsername = val;
                         else if (key.Equals("DeviceId", StringComparison.OrdinalIgnoreCase))
                             cfg.DeviceId = val;
+                        else if (key.Equals("UpdateUrl", StringComparison.OrdinalIgnoreCase))
+                            cfg.UpdateUrl = val;
                     }
                 }
             }
@@ -513,7 +517,8 @@ namespace MHplayTaquilla
                     "PrinterName=" + (PrinterName ?? ""),
                     "UseRawEscPos=" + (UseRawEscPos ? "true" : "false"),
                     "LastUsername=" + (LastUsername ?? ""),
-                    "DeviceId=" + (DeviceId ?? "")
+                    "DeviceId=" + (DeviceId ?? ""),
+                    "UpdateUrl=" + (UpdateUrl ?? "")
                 };
                 File.WriteAllLines(ConfigPath, lines);
             }

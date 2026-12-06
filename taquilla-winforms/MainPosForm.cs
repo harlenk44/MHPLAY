@@ -171,6 +171,9 @@ namespace MHplayTaquilla
         private CheckBox _chkAutoPrint;
         private CheckBox _chkShowQr;
         private Label _lblPrinterFeedback;
+        private Button _btnCheckUpdate;
+        private Label _lblUpdateStatus;
+        private bool _updatePromptShown;
         private System.Windows.Forms.Timer _posDrawClockTimer;
 
         public bool LoggedOutToLogin { get; private set; }
@@ -184,7 +187,11 @@ namespace MHplayTaquilla
             BuildUi();
             KeyPreview = true;
             KeyDown += OnGlobalKeyDown;
-            Load += async delegate { await LoadInitialDataAsync(); };
+            Load += async delegate
+            {
+                await LoadInitialDataAsync();
+                await CheckForUpdatesAsync(true);
+            };
 
             _posDrawClockTimer = new System.Windows.Forms.Timer { Interval = 20000 };
             _posDrawClockTimer.Tick += delegate { RefreshOpenDrawsOnClockTick(); };
@@ -1509,6 +1516,52 @@ namespace MHplayTaquilla
                 Text = ""
             };
             card.Controls.Add(_lblPrinterFeedback);
+
+            Panel updateCard = new Panel
+            {
+                Location = new Point(16, 550),
+                Size = new Size(680, 142),
+                BackColor = Theme.BgSurface,
+                BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(20)
+            };
+            _viewImpresora.Controls.Add(updateCard);
+
+            Label lblUpdH = new Label
+            {
+                Text = "Actualizaciones del Programa (Instalador)",
+                Location = new Point(20, 14),
+                AutoSize = true,
+                Font = Theme.FontHeading,
+                ForeColor = Theme.TextPrimary
+            };
+            updateCard.Controls.Add(lblUpdH);
+
+            Label lblCurrVer = new Label
+            {
+                Text = "Version instalada: v" + BuildInfo.AppVersion + "  |  Estacion fija: " + (_config.DeviceId ?? ""),
+                Location = new Point(20, 44),
+                Size = new Size(640, 20),
+                Font = Theme.FontSmall,
+                ForeColor = Theme.TextSecondary
+            };
+            updateCard.Controls.Add(lblCurrVer);
+
+            _btnCheckUpdate = Theme.CreateSecondaryButton("Buscar Actualizacion", 36);
+            _btnCheckUpdate.Width = 210;
+            _btnCheckUpdate.Location = new Point(20, 74);
+            _btnCheckUpdate.Click += async delegate { await CheckForUpdatesAsync(false); };
+            updateCard.Controls.Add(_btnCheckUpdate);
+
+            _lblUpdateStatus = new Label
+            {
+                Location = new Point(244, 74),
+                Size = new Size(416, 44),
+                Font = Theme.FontSmall,
+                ForeColor = Theme.TextMuted,
+                Text = "Verifica si existe un instalador mas reciente en GitHub Releases."
+            };
+            updateCard.Controls.Add(_lblUpdateStatus);
         }
 
         private void AddFieldLabel(Control parent, string text, int x, int y)
@@ -3860,6 +3913,146 @@ namespace MHplayTaquilla
             {
                 _lblPrinterFeedback.ForeColor = Theme.RoseText;
                 _lblPrinterFeedback.Text = ex.Message;
+            }
+        }
+
+        private async Task CheckForUpdatesAsync(bool silent)
+        {
+            if (_btnCheckUpdate != null && !_btnCheckUpdate.IsDisposed)
+            {
+                _btnCheckUpdate.Enabled = false;
+                _btnCheckUpdate.Text = "Buscando...";
+            }
+            if (!silent && _lblUpdateStatus != null && !_lblUpdateStatus.IsDisposed)
+            {
+                _lblUpdateStatus.ForeColor = Theme.TextSecondary;
+                _lblUpdateStatus.Text = "Consultando ultima version disponible...";
+            }
+
+            try
+            {
+                UpdateCheckResult check = await UpdateChecker.CheckForUpdateAsync(_config);
+                if (IsDisposed) return;
+
+                if (!check.SourceConfigured)
+                {
+                    if (_lblUpdateStatus != null && !_lblUpdateStatus.IsDisposed)
+                    {
+                        _lblUpdateStatus.ForeColor = Theme.TextMuted;
+                        _lblUpdateStatus.Text = "Compilacion local manual (v" + check.CurrentVersion + "). Las actualizaciones automaticas aplican al instalador publicado en GitHub Releases.";
+                    }
+                    if (!silent)
+                    {
+                        MessageBox.Show(
+                            "Esta copia fue compilada localmente sin canal de GitHub Releases configurado.\n\nPara usar actualizaciones automaticas, instala la taquilla usando MHplay-Taquilla-Setup.exe descargado de GitHub Releases.",
+                            "Actualizaciones MHplay",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Information
+                        );
+                    }
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(check.ErrorMessage))
+                {
+                    if (_lblUpdateStatus != null && !_lblUpdateStatus.IsDisposed)
+                    {
+                        _lblUpdateStatus.ForeColor = Theme.AmberText;
+                        _lblUpdateStatus.Text = "No se pudo consultar actualizaciones: " + check.ErrorMessage;
+                    }
+                    if (!silent)
+                    {
+                        MessageBox.Show(
+                            "No se pudo verificar si hay actualizaciones:\n\n" + check.ErrorMessage,
+                            "Actualizaciones MHplay",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning
+                        );
+                    }
+                    return;
+                }
+
+                if (!check.HasUpdate)
+                {
+                    if (_lblUpdateStatus != null && !_lblUpdateStatus.IsDisposed)
+                    {
+                        _lblUpdateStatus.ForeColor = Theme.EmeraldText;
+                        _lblUpdateStatus.Text = "Tu taquilla ya esta actualizada (v" + check.CurrentVersion + ").";
+                    }
+                    if (!silent)
+                    {
+                        MessageBox.Show(
+                            "Tu taquilla ya cuenta con la version mas reciente (v" + check.CurrentVersion + ").",
+                            "Actualizaciones MHplay",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Information
+                        );
+                    }
+                    return;
+                }
+
+                if (_lblUpdateStatus != null && !_lblUpdateStatus.IsDisposed)
+                {
+                    _lblUpdateStatus.ForeColor = Theme.EmeraldText;
+                    _lblUpdateStatus.Text = "Nueva version disponible: v" + check.LatestVersion + " (instalada: v" + check.CurrentVersion + ").";
+                }
+
+                if (silent && _updatePromptShown) return;
+                _updatePromptShown = true;
+
+                DialogResult ans = MessageBox.Show(
+                    "Hay una nueva version disponible de MHplay Taquilla:\n\n" +
+                    "  Version instalada: v" + check.CurrentVersion + "\n" +
+                    "  Nueva version:     v" + check.LatestVersion + "\n\n" +
+                    "Deseas descargar y ejecutar el instalador ahora?\n" +
+                    "(Tu impresora, configuracion y estacion vinculada se conservaran intactas).",
+                    "Nueva actualizacion disponible",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question
+                );
+
+                if (ans != DialogResult.Yes) return;
+
+                if (_btnCheckUpdate != null && !_btnCheckUpdate.IsDisposed)
+                {
+                    _btnCheckUpdate.Text = "Descargando...";
+                }
+                if (_lblUpdateStatus != null && !_lblUpdateStatus.IsDisposed)
+                {
+                    _lblUpdateStatus.ForeColor = Theme.TextSecondary;
+                    _lblUpdateStatus.Text = "Descargando MHplay-Taquilla-Setup.exe (v" + check.LatestVersion + ")...";
+                }
+
+                string installerPath = await UpdateChecker.DownloadInstallerAsync(check);
+                if (IsDisposed) return;
+
+                UpdateChecker.LaunchSilentInstaller(installerPath);
+                Application.Exit();
+            }
+            catch (Exception ex)
+            {
+                if (_lblUpdateStatus != null && !_lblUpdateStatus.IsDisposed)
+                {
+                    _lblUpdateStatus.ForeColor = Theme.RoseText;
+                    _lblUpdateStatus.Text = "Error actualizando: " + ex.Message;
+                }
+                if (!silent)
+                {
+                    MessageBox.Show(
+                        "No se pudo completar la descarga del instalador:\n\n" + ex.Message,
+                        "Error al actualizar",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error
+                    );
+                }
+            }
+            finally
+            {
+                if (_btnCheckUpdate != null && !_btnCheckUpdate.IsDisposed)
+                {
+                    _btnCheckUpdate.Enabled = true;
+                    _btnCheckUpdate.Text = "Buscar Actualizacion";
+                }
             }
         }
     }
