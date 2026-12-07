@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Download, Image as ImageIcon, Layers, PackageCheck, Pencil, Plus, Power, Settings2, Trash2, Upload, X} from 'lucide-react';
 import {api, SchemaNotMigratedError} from '../lib/api';
 import {
@@ -27,32 +27,52 @@ import {
 } from '../shared/animalitos';
 import {BancaProductosModule} from './BancaProductosModule';
 
-async function fileToCompactPngDataUrl(file: File, size = 96): Promise<string> {
+async function imageSourceToCompactDataUrl(src: string, label: string, size = 72): Promise<string> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error(`No se pudo leer la imagen ${label}`));
+    el.src = src;
+  });
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Tu navegador no soporta conversión de imagen en canvas.');
+  }
+  ctx.clearRect(0, 0, size, size);
+  const scale = Math.min(size / img.naturalWidth, size / img.naturalHeight);
+  const drawW = img.naturalWidth * scale;
+  const drawH = img.naturalHeight * scale;
+  const dx = (size - drawW) / 2;
+  const dy = (size - drawH) / 2;
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+  const webp = canvas.toDataURL('image/webp', 0.74);
+  if (webp.startsWith('data:image/webp')) {
+    return webp;
+  }
+  return canvas.toDataURL('image/jpeg', 0.78);
+}
+
+async function fileToCompactImageDataUrl(file: File, size = 72): Promise<string> {
   const objectUrl = URL.createObjectURL(file);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error(`No se pudo leer la imagen ${file.name}`));
-      el.src = objectUrl;
-    });
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Tu navegador no soporta conversión de imagen en canvas.');
-    }
-    ctx.clearRect(0, 0, size, size);
-    const scale = Math.min(size / img.naturalWidth, size / img.naturalHeight);
-    const drawW = img.naturalWidth * scale;
-    const drawH = img.naturalHeight * scale;
-    const dx = (size - drawW) / 2;
-    const dy = (size - drawH) / 2;
-    ctx.drawImage(img, dx, dy, drawW, drawH);
-    return canvas.toDataURL('image/png');
+    return await imageSourceToCompactDataUrl(objectUrl, file.name, size);
   } finally {
     URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function compactOversizedDataUrl(url: string): Promise<string> {
+  if (!url.startsWith('data:image/') || url.length <= 6000) {
+    return url;
+  }
+  try {
+    const compacted = await imageSourceToCompactDataUrl(url, 'imagen existente', 72);
+    return compacted.length < url.length ? compacted : url;
+  } catch {
+    return url;
   }
 }
 
@@ -158,10 +178,12 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
   const [newFigName, setNewFigName] = useState('');
   const [newFigMult, setNewFigMult] = useState('');
   const [animalsSearch, setAnimalsSearch] = useState('');
+  const [animalsLoading, setAnimalsLoading] = useState(false);
   const [animalsSaving, setAnimalsSaving] = useState(false);
   const [animalsError, setAnimalsError] = useState<string | null>(null);
   const [animalsSuccess, setAnimalsSuccess] = useState<string | null>(null);
   const [animalsSqlNeeded, setAnimalsSqlNeeded] = useState(false);
+  const animalsModalIdRef = useRef<number | null>(null);
 
   // Dynamic Game Types Modal
   const [showGameTypesModal, setShowGameTypesModal] = useState(false);
@@ -424,6 +446,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
       product.animals && product.animals.length > 0
         ? product.animals
         : STANDARD_38_ANIMALITOS;
+    animalsModalIdRef.current = product.id;
     setAnimalsModalProduct(product);
     setDraftAnimals(
       source.map((a) => ({
@@ -440,6 +463,40 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
     setAnimalsError(null);
     setAnimalsSuccess(null);
     setAnimalsSqlNeeded(false);
+
+    const needsHydration = product.animals?.some((a) => a.has_image && !a.image_url);
+    if (needsHydration) {
+      setAnimalsLoading(true);
+      void api
+        .getProductAnimals(product.id)
+        .then((res) => {
+          if (animalsModalIdRef.current !== product.id || !res || !Array.isArray(res.animals)) {
+            return;
+          }
+          setDraftAnimals(
+            res.animals.map((a) => ({
+              number: a.number,
+              name: a.name,
+              multiplier: a.multiplier,
+              image_url: a.image_url ?? null,
+            }))
+          );
+        })
+        .catch((err) => {
+          if (animalsModalIdRef.current === product.id) {
+            setAnimalsError(
+              err instanceof Error ? err.message : 'No se pudieron cargar las imágenes existentes.'
+            );
+          }
+        })
+        .finally(() => {
+          if (animalsModalIdRef.current === product.id) {
+            setAnimalsLoading(false);
+          }
+        });
+    } else {
+      setAnimalsLoading(false);
+    }
   };
 
   const applyPresetToDraftAnimals = (presetList: AnimalitoEntry[]) => {
@@ -496,7 +553,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
     for (const file of Array.from(files)) {
       const idx = matchAnimalIndexFromFilename(file.name, updated);
       if (idx >= 0) {
-        const dataUrl = await fileToCompactPngDataUrl(file, 96);
+        const dataUrl = await fileToCompactImageDataUrl(file, 72);
         updated[idx].image_url = dataUrl;
         matchedCount++;
       } else {
@@ -521,7 +578,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
     if (!file) return;
     setAnimalsError(null);
     try {
-      const dataUrl = await fileToCompactPngDataUrl(file, 96);
+      const dataUrl = await fileToCompactImageDataUrl(file, 72);
       setDraftAnimals((prev) =>
         prev.map((item, i) => (i === index ? {...item, image_url: dataUrl} : item))
       );
@@ -532,7 +589,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
 
   const handleSaveAnimalsModal = async () => {
     if (!animalsModalProduct) return;
-    const cleaned: AnimalitoEntry[] = draftAnimals
+    const baseList = draftAnimals
       .map((a) => ({
         number: a.number.trim(),
         name: a.name.trim() || a.number.trim(),
@@ -541,7 +598,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
       }))
       .filter((a) => a.number.length > 0);
 
-    if (cleaned.length === 0) {
+    if (baseList.length === 0) {
       setAnimalsError('Debe quedar al menos 1 figura o número en el producto.');
       return;
     }
@@ -552,7 +609,15 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
     setAnimalsSqlNeeded(false);
 
     try {
+      const cleaned: AnimalitoEntry[] = await Promise.all(
+        baseList.map(async (item) =>
+          item.image_url
+            ? {...item, image_url: await compactOversizedDataUrl(item.image_url)}
+            : item
+        )
+      );
       await api.updateProductAnimals(animalsModalProduct.id, {animals: cleaned});
+      animalsModalIdRef.current = null;
       setAnimalsModalProduct(null);
       await onRefresh();
     } catch (err) {
@@ -1600,12 +1665,18 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
                   <span className="font-mono font-bold text-cyan-300">
                     {draftAnimals.filter((a) => Boolean(a.image_url)).length}
                   </span>{' '}
-                  con imagen (las que no tengan imagen se muestran solo con número y nombre).
+                  con imagen (compresión WebP compacta; las que no tengan imagen se muestran solo con número y nombre).
+                  {animalsLoading && (
+                    <span className="ml-2 text-amber-300">Cargando imágenes del servidor...</span>
+                  )}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setAnimalsModalProduct(null)}
+                onClick={() => {
+                  animalsModalIdRef.current = null;
+                  setAnimalsModalProduct(null);
+                }}
                 className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
               >
                 <X className="h-5 w-5" />

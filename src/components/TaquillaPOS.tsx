@@ -81,6 +81,7 @@ interface TaquillaPOSProps {
 }
 
 type CenterMode = 'animalitos' | 'triples' | 'tripleta' | 'otros';
+type TripleSpecialMode = '' | 'serie' | 'permuta' | 'punta_cola' | 'barrida' | 'terminales' | 'extremo';
 type QuickModalMode = 'resultados' | 'anula' | 'pagar' | 'traer' | null;
 
 function getTimePeriod(time24: string): 'M' | 'T' | 'N' {
@@ -113,6 +114,8 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const [drawDate, setDrawDate] = useState<string>(getLocalTodayISO());
   const [selectedDrawKeys, setSelectedDrawKeys] = useState<string[]>([]);
   const [centerMode, setCenterMode] = useState<CenterMode>('animalitos');
+  const [tripleSpecialMode, setTripleSpecialMode] = useState<TripleSpecialMode>('');
+  const [terminalAutoActive, setTerminalAutoActive] = useState(false);
   const [filterProductId, setFilterProductId] = useState<number | 'all'>('all');
   const [lastInteractedProductId, setLastInteractedProductId] = useState<number | null>(null);
   const [collapsedProductIds, setCollapsedProductIds] = useState<Record<number, boolean>>({});
@@ -295,25 +298,58 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
 
   const switchCenterMode = (nextMode: CenterMode) => {
     setCenterMode(nextMode);
+    if (nextMode !== 'triples') {
+      setTripleSpecialMode('');
+    }
     setFilterProductId('all');
     setPeriodChecks({M: false, T: false, N: false});
     setFeedback(null);
     if (nextMode !== 'tripleta') {
       setComboSlots([]);
     }
-    setSelectedDrawKeys((prev) => {
-      const kept = prev.filter((k) =>
+    setSelectedDrawKeys((prev) =>
+      prev.filter((k) =>
         allDrawOptions.some(
           (o) => o.key === k && !o.closed && productMatchesMode(o.product, nextMode)
         )
-      );
-      if (kept.length > 0) return kept;
-      const firstOpen = allDrawOptions.find(
-        (o) => !o.closed && productMatchesMode(o.product, nextMode)
-      );
-      return firstOpen ? [firstOpen.key] : [];
-    });
+      )
+    );
   };
+
+  const generateRandomTerminal = useCallback(() => {
+    const val = String(Math.floor(Math.random() * 100)).padStart(2, '0');
+    setAnimalInput(val);
+    window.setTimeout(() => {
+      animalInputRef.current?.focus();
+      animalInputRef.current?.select();
+    }, 0);
+  }, []);
+
+  const toggleTripleSpecialMode = useCallback(
+    (mode: TripleSpecialMode | 'terminal_auto') => {
+      if (mode === 'terminal_auto') {
+        setTerminalAutoActive((prev) => {
+          const next = !prev;
+          if (next) {
+            const val = String(Math.floor(Math.random() * 100)).padStart(2, '0');
+            setAnimalInput(val);
+            window.setTimeout(() => {
+              animalInputRef.current?.focus();
+              animalInputRef.current?.select();
+            }, 0);
+          } else {
+            animalInputRef.current?.focus();
+          }
+          return next;
+        });
+        return;
+      }
+      setTripleSpecialMode((prev) => (prev === mode ? '' : mode));
+      setFeedback(null);
+      animalInputRef.current?.focus();
+    },
+    []
+  );
 
   const toggleProductDraws = (openKeys: string[]) => {
     if (openKeys.length === 0) return;
@@ -864,6 +900,136 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     ]
   );
 
+  const expandTripleSpecialTokens = (
+    raw: string,
+    mode: TripleSpecialMode
+  ): {triples?: string[]; error?: string} => {
+    const clean = raw.trim().toUpperCase();
+    if (mode === 'permuta') {
+      const norm = clean.length <= 2 ? clean.padStart(3, '0') : clean;
+      if (!/^\d{3}$/.test(norm)) {
+        return {error: 'Permuta requiere un número de 3 dígitos (ej: 123).'};
+      }
+      const [a, b, c] = norm.split('');
+      const perms = new Set<string>([
+        `${a}${b}${c}`,
+        `${a}${c}${b}`,
+        `${b}${a}${c}`,
+        `${b}${c}${a}`,
+        `${c}${a}${b}`,
+        `${c}${b}${a}`,
+      ]);
+      return {triples: Array.from(perms).sort()};
+    }
+
+    if (mode === 'serie') {
+      if (/^\d[X\-*?]\d$/.test(clean)) {
+        const list: string[] = [];
+        for (let d = 0; d <= 9; d++) list.push(`${clean[0]}${d}${clean[2]}`);
+        return {triples: list};
+      }
+      if (/^[X\-*?]\d{2}$/.test(clean)) {
+        const list: string[] = [];
+        for (let d = 0; d <= 9; d++) list.push(`${d}${clean.slice(1)}`);
+        return {triples: list};
+      }
+      let term = clean;
+      if (term.length === 3) term = term.slice(1);
+      else if (term.length === 1) term = `0${term}`;
+      if (/^\d{2}$/.test(term)) {
+        const list: string[] = [];
+        for (let d = 0; d <= 9; d++) list.push(`${d}${term}`);
+        return {triples: list};
+      }
+      return {error: 'Serie requiere terminal de 2 dígitos (ej: 25 -> 025..925) o 1X4.'};
+    }
+
+    if (mode === 'punta_cola') {
+      const norm = clean.length <= 2 ? clean.padStart(3, '0') : clean;
+      if (!/^\d{3}$/.test(norm)) {
+        return {error: 'Punta y Cola requiere un número de 3 dígitos (ej: 456).'};
+      }
+      const punta = norm.slice(0, 2);
+      const cola = norm.slice(1, 3);
+      const set = new Set<string>();
+      for (let d = 0; d <= 9; d++) {
+        set.add(`${punta}${d}`);
+        set.add(`${d}${cola}`);
+      }
+      return {triples: Array.from(set).sort()};
+    }
+
+    if (mode === 'barrida') {
+      if (/[- .\/]/.test(clean)) {
+        const parts = clean.split(/[- .\/]+/).filter(Boolean);
+        if (parts.length >= 2) {
+          let start = Number.parseInt(parts[0], 10);
+          let end = Number.parseInt(parts[1], 10);
+          if (Number.isFinite(start) && Number.isFinite(end)) {
+            if (start > end) [start, end] = [end, start];
+            if (end - start > 100) {
+              return {error: 'El rango de la barrida no puede superar 100 triples.'};
+            }
+            const list: string[] = [];
+            for (let i = start; i <= end; i++) {
+              if (i >= 0 && i <= 999) list.push(String(i).padStart(3, '0'));
+            }
+            return {triples: list};
+          }
+        }
+      }
+      if (/^\d{2}$/.test(clean)) {
+        const list: string[] = [];
+        for (let d = 0; d <= 9; d++) list.push(`${clean}${d}`);
+        return {triples: list};
+      }
+      if (/^\d$/.test(clean)) {
+        const list: string[] = [];
+        for (let d = 0; d <= 9; d++) list.push(`${clean}0${d}`);
+        return {triples: list};
+      }
+      return {error: 'Barrida requiere un rango (ej: 100-110) o decena (ej: 12).'};
+    }
+
+    if (mode === 'terminales') {
+      let term = clean;
+      if (term.length === 1) term = `0${term}`;
+      if (term.length === 3) term = term.slice(1);
+      if (/^\d{2}$/.test(term)) {
+        const list: string[] = [];
+        for (let d = 0; d <= 9; d++) list.push(`${d}${term}`);
+        return {triples: list};
+      }
+      return {error: 'Terminales requiere 2 dígitos (ej: 45 -> 045..945).'};
+    }
+
+    if (mode === 'extremo') {
+      let first = '';
+      let last = '';
+      if (/^\d[X\-* ?]\d$/.test(clean)) {
+        first = clean[0];
+        last = clean[2];
+      } else if (/^\d{2}$/.test(clean)) {
+        first = clean[0];
+        last = clean[1];
+      } else {
+        const parts = clean.split(/\s+/).filter(Boolean);
+        if (parts.length >= 2 && /^\d/.test(parts[0]) && /^\d/.test(parts[1])) {
+          first = parts[0][0];
+          last = parts[1][0];
+        }
+      }
+      if (/^\d$/.test(first) && /^\d$/.test(last)) {
+        const list: string[] = [];
+        for (let d = 0; d <= 9; d++) list.push(`${first}${d}${last}`);
+        return {triples: list};
+      }
+      return {error: 'Extremo requiere 2 dígitos extremos (ej: 1 3 o 1X3 -> 103..193).'};
+    }
+
+    return {error: 'Modalidad de triple no reconocida.'};
+  };
+
   const handleQuickFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const raw = animalInput.trim();
@@ -873,6 +1039,26 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       }
       return;
     }
+
+    if (centerMode === 'triples' && tripleSpecialMode) {
+      const res = expandTripleSpecialTokens(raw, tripleSpecialMode);
+      if (res.error || !res.triples || res.triples.length === 0) {
+        setFeedback({
+          type: 'error',
+          text: res.error || 'No se generaron combinaciones válidas.',
+        });
+        return;
+      }
+      addAnimalPlay(res.triples);
+      if (terminalAutoActive) {
+        generateRandomTerminal();
+      } else {
+        setAnimalInput('');
+        animalInputRef.current?.focus();
+      }
+      return;
+    }
+
     const tokens = raw
       .split(/[-,\s;]+/)
       .map((s) => s.trim())
@@ -898,6 +1084,20 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         });
       }
       animalInputRef.current?.focus();
+      return;
+    }
+
+    if (centerMode === 'triples' && terminalAutoActive) {
+      const expanded: string[] = [];
+      for (const tok of tokens) {
+        if (/^\d{2}$/.test(tok)) {
+          for (let d = 0; d <= 9; d++) expanded.push(`${d}${tok}`);
+        } else {
+          expanded.push(tok);
+        }
+      }
+      addAnimalPlay(expanded);
+      generateRandomTerminal();
       return;
     }
 
@@ -1005,20 +1205,65 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     }
   }, [plays, selling, canSellDollars, currencyOverride, selectedAgencyId, onTicketSold, printerSettings.auto_print, onPrintTicket]);
 
-  // F2 Sell & Print, F8 Reprint Last
+  // Hotkeys: Triples modalities (F2..F11), Sell & Print (F2 outside Triples / F12), F8 Reprint Last
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'F2') {
-        e.preventDefault();
-        handleSellTicket();
-      } else if (e.key === 'F8' && lastSoldTicket) {
+      if (centerMode === 'triples') {
+        if (e.key === 'F2') {
+          e.preventDefault();
+          toggleTripleSpecialMode('serie');
+          return;
+        }
+        if (e.key === 'F3') {
+          e.preventDefault();
+          toggleTripleSpecialMode('permuta');
+          return;
+        }
+        if (e.key === 'F4') {
+          e.preventDefault();
+          toggleTripleSpecialMode('punta_cola');
+          return;
+        }
+        if (e.key === 'F6') {
+          e.preventDefault();
+          toggleTripleSpecialMode('barrida');
+          return;
+        }
+        if (e.key === 'F7') {
+          e.preventDefault();
+          toggleTripleSpecialMode('terminal_auto');
+          return;
+        }
+        if (e.key === 'F9') {
+          e.preventDefault();
+          toggleTripleSpecialMode('terminales');
+          return;
+        }
+        if (e.key === 'F11') {
+          e.preventDefault();
+          toggleTripleSpecialMode('extremo');
+          return;
+        }
+        if (e.key === 'F12') {
+          e.preventDefault();
+          handleSellTicket();
+          return;
+        }
+      } else {
+        if (e.key === 'F2' || e.key === 'F12') {
+          e.preventDefault();
+          handleSellTicket();
+          return;
+        }
+      }
+      if (e.key === 'F8' && lastSoldTicket) {
         e.preventDefault();
         onPrintTicket(lastSoldTicket);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSellTicket, lastSoldTicket, onPrintTicket]);
+  }, [centerMode, toggleTripleSpecialMode, handleSellTicket, lastSoldTicket, onPrintTicket]);
 
   const openActionModal = (mode: QuickModalMode) => {
     setModalMode(mode);
@@ -1165,15 +1410,103 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
       {/* =====================================================================
-          COLUMN 1: TABLERO DE ANIMALITOS POR PRODUCTO (IMAGEN OPCIONAL / SOLO NUMEROS)
+          COLUMN 1: MODALIDADES DE TRIPLES (DINAMICO) O TABLERO DE ANIMALITOS
           ===================================================================== */}
-      <section className="flex flex-col rounded-xl border border-white/15 bg-[#111724] p-2 lg:col-span-4">
-        <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#151c2e] px-2.5 py-1 text-[11px]">
-          <span className="truncate font-bold text-slate-100">{boardModel.productName}</span>
-          <span className="shrink-0 font-mono font-semibold text-emerald-300 tabular-nums">
-            {boardModel.exactCount} {boardModel.exactCount === 1 ? 'figura' : 'figuras'}
-          </span>
-        </div>
+      {centerMode === 'triples' ? (
+        <section className="flex flex-col justify-between rounded-xl border border-indigo-400/35 bg-[#161426] p-3 lg:col-span-4">
+          <div className="space-y-2.5">
+            {(
+              [
+                {id: 'serie', label: 'Serie', hotkey: 'F2', icon: '〜'},
+                {id: 'permuta', label: 'Permuta', hotkey: 'F3', icon: '⇄'},
+                {id: 'punta_cola', label: 'Punta y Cola', hotkey: 'F4', icon: '◫'},
+                {id: 'barrida', label: 'Barrida', hotkey: 'F6', icon: '⇉'},
+                {
+                  id: 'terminal_auto',
+                  label: 'Terminal Auto',
+                  hotkey: 'F7',
+                  icon: 'T.',
+                  subtitle: terminalAutoActive ? 'Activo' : 'Inactivo',
+                },
+                {id: 'terminales', label: 'Terminales', hotkey: 'F9', icon: '◎'},
+                {id: 'extremo', label: 'Extremo', hotkey: 'F11', icon: '⟷'},
+              ] as const
+            ).map((btn) => {
+              const isActive =
+                btn.id === 'terminal_auto' ? terminalAutoActive : tripleSpecialMode === btn.id;
+              return (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => toggleTripleSpecialMode(btn.id)}
+                  className={`flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left transition-all ${
+                    isActive
+                      ? 'border-indigo-400 bg-indigo-500/25 text-white shadow-md shadow-indigo-500/15'
+                      : 'border-indigo-400/40 bg-[#1a182d] text-slate-100 hover:border-indigo-400/75 hover:bg-[#23203d]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/15 font-mono text-sm font-bold text-indigo-300">
+                      {btn.icon}
+                    </span>
+                    <div>
+                      <div className="text-sm font-bold leading-tight text-white">{btn.label}</div>
+                      {'subtitle' in btn && btn.subtitle && (
+                        <div
+                          className={`text-[11px] font-medium ${
+                            terminalAutoActive ? 'text-emerald-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {btn.subtitle}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs font-extrabold text-indigo-300">
+                    {btn.hotkey}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#111524] px-3 py-2 text-[11px] text-slate-300">
+            <span>
+              {tripleSpecialMode === 'permuta'
+                ? '[F3 Permuta] Ej: 123 → 6 triples'
+                : tripleSpecialMode === 'serie'
+                ? '[F2 Serie] Ej: 25 → 025..925 o 1X4'
+                : tripleSpecialMode === 'punta_cola'
+                ? '[F4 Punta y Cola] Ej: 456 → Punta y Cola'
+                : tripleSpecialMode === 'barrida'
+                ? '[F6 Barrida] Ej: 100-110 o 12'
+                : tripleSpecialMode === 'terminales'
+                ? '[F9 Terminales] Ej: 45 → 045..945'
+                : tripleSpecialMode === 'extremo'
+                ? '[F11 Extremo] Ej: 1 3 o 1X3'
+                : terminalAutoActive
+                ? '[F7 Terminal Auto] Activo · Enter agrega'
+                : 'Modo Triples · Vender ticket con [F12]'}
+            </span>
+            {tripleSpecialMode && (
+              <button
+                type="button"
+                onClick={() => setTripleSpecialMode('')}
+                className="shrink-0 rounded border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-200 hover:bg-indigo-500/30"
+              >
+                Normal
+              </button>
+            )}
+          </div>
+        </section>
+      ) : (
+        <section className="flex flex-col rounded-xl border border-white/15 bg-[#111724] p-2 lg:col-span-4">
+          <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#151c2e] px-2.5 py-1 text-[11px]">
+            <span className="truncate font-bold text-slate-100">{boardModel.productName}</span>
+            <span className="shrink-0 font-mono font-semibold text-emerald-300 tabular-nums">
+              {boardModel.exactCount} {boardModel.exactCount === 1 ? 'figura' : 'figuras'}
+            </span>
+          </div>
 
         {/* Top 0 / 00 row (solo si el producto seleccionado los incluye) */}
         {(boardModel.zero || boardModel.doubleZero) && (
@@ -1403,6 +1736,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           </div>
         </div>
       </section>
+      )}
 
       {/* =====================================================================
           COLUMN 2: CAPTURA RAPIDA + LISTA UNIFICADA DE SORTEOS + 4 BOTONES
@@ -1424,7 +1758,21 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                 isComboModeActive
                   ? '05 12 24'
                   : centerMode === 'triples'
-                  ? 'Ej. 123'
+                  ? tripleSpecialMode === 'permuta'
+                    ? 'Permuta (123)'
+                    : tripleSpecialMode === 'serie'
+                    ? 'Serie (25 o 1X4)'
+                    : tripleSpecialMode === 'punta_cola'
+                    ? 'Punta/Cola (456)'
+                    : tripleSpecialMode === 'barrida'
+                    ? '100-110 o 12'
+                    : tripleSpecialMode === 'terminales'
+                    ? 'Terminal (45)'
+                    : tripleSpecialMode === 'extremo'
+                    ? 'Extremo (1 3)'
+                    : terminalAutoActive
+                    ? 'Auto (2 dig)'
+                    : 'Ej. 123'
                   : '0, 05, A, B'
               }
               className="w-full min-w-0 rounded-md border border-indigo-300/60 bg-[#252a42] px-2.5 py-2 font-mono text-base font-bold text-white placeholder:text-slate-400 focus:border-white focus:outline-none"

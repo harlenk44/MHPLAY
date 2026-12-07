@@ -64,6 +64,111 @@ namespace MHplayTaquilla
             }
         }
 
+        private class TripleHotkeyButton : Button
+        {
+            public string HotkeyText { get; set; }
+            public string SubtitleText { get; set; }
+            public string IconSymbol { get; set; }
+            public bool IsActiveMode { get; set; }
+
+            public TripleHotkeyButton()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                FlatStyle = FlatStyle.Flat;
+                FlatAppearance.BorderSize = 0;
+                BackColor = Color.FromArgb(24, 27, 46);
+                ForeColor = Color.White;
+                Cursor = Cursors.Hand;
+                Height = 50;
+                Margin = new Padding(0, 0, 0, 8);
+            }
+
+            protected override void OnPaint(PaintEventArgs pe)
+            {
+                Graphics g = pe.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+
+                int w = ClientSize.Width;
+                int h = ClientSize.Height;
+                if (w <= 4 || h <= 4) return;
+
+                Color bg = IsActiveMode ? Color.FromArgb(46, 41, 84) : Color.FromArgb(24, 27, 46);
+                Color borderColor = IsActiveMode ? Color.FromArgb(129, 140, 248) : Color.FromArgb(74, 66, 120);
+                float borderWidth = IsActiveMode ? 2f : 1.5f;
+
+                using (GraphicsPath path = CreateRoundedPath(new Rectangle(1, 1, w - 2, h - 2), 8))
+                {
+                    using (SolidBrush brush = new SolidBrush(bg))
+                    {
+                        g.FillPath(brush, path);
+                    }
+                    using (Pen pen = new Pen(borderColor, borderWidth))
+                    {
+                        g.DrawPath(pen, path);
+                    }
+                }
+
+                int iconX = 14;
+                if (!string.IsNullOrEmpty(IconSymbol))
+                {
+                    using (Font iconFont = new Font("Segoe UI", 12f, FontStyle.Bold))
+                    using (SolidBrush iconBrush = new SolidBrush(IsActiveMode ? Color.FromArgb(199, 210, 254) : Color.FromArgb(148, 163, 184)))
+                    {
+                        g.DrawString(IconSymbol, iconFont, iconBrush, iconX, 13);
+                    }
+                }
+
+                int titleX = 46;
+                int titleY = string.IsNullOrEmpty(SubtitleText) ? 14 : 9;
+                using (Font titleFont = new Font("Segoe UI", 10.5f, FontStyle.Bold))
+                using (SolidBrush titleBrush = new SolidBrush(Color.White))
+                {
+                    g.DrawString(Text, titleFont, titleBrush, titleX, titleY);
+                }
+
+                if (!string.IsNullOrEmpty(SubtitleText))
+                {
+                    Color subColor = string.Equals(SubtitleText, "Activo", StringComparison.OrdinalIgnoreCase)
+                        ? Color.FromArgb(52, 211, 153)
+                        : Color.FromArgb(148, 163, 184);
+                    using (Font subFont = new Font("Segoe UI", 8f, FontStyle.Regular))
+                    using (SolidBrush subBrush = new SolidBrush(subColor))
+                    {
+                        g.DrawString(SubtitleText, subFont, subBrush, titleX, 29);
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(HotkeyText))
+                {
+                    int badgeW = 40;
+                    int badgeH = 22;
+                    int badgeX = w - badgeW - 14;
+                    int badgeY = (h - badgeH) / 2;
+                    Rectangle badgeRect = new Rectangle(badgeX, badgeY, badgeW, badgeH);
+
+                    using (Font badgeFont = new Font("Segoe UI", 9.5f, FontStyle.Bold))
+                    {
+                        TextRenderer.DrawText(g, HotkeyText, badgeFont, badgeRect,
+                            IsActiveMode ? Color.FromArgb(165, 180, 252) : Color.FromArgb(129, 140, 248),
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    }
+                }
+            }
+
+            private static GraphicsPath CreateRoundedPath(Rectangle rect, int radius)
+            {
+                GraphicsPath path = new GraphicsPath();
+                int d = radius * 2;
+                path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+                path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+                path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+                path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+                path.CloseFigure();
+                return path;
+            }
+        }
+
         private class GroupUiRef
         {
             public int ProductId;
@@ -108,11 +213,25 @@ namespace MHplayTaquilla
 
         // 3-Column POS Controls
         private TableLayoutPanel _posGrid;
+        private Panel _panelAnimalBoardHost;
         private Label _lblBoardProductInfo;
         private TableLayoutPanel _tblZeroRow;
         private Panel _boardScrollHost;
         private TableLayoutPanel _tblAnimals;
         private int _lastInteractedProductId;
+
+        // Triples Special Modes Panel (matching image_b04dc702.png)
+        private Panel _panelTriplesHotkeys;
+        private TripleHotkeyButton _btnHotkeySerie;
+        private TripleHotkeyButton _btnHotkeyPermuta;
+        private TripleHotkeyButton _btnHotkeyPuntaCola;
+        private TripleHotkeyButton _btnHotkeyBarrida;
+        private TripleHotkeyButton _btnHotkeyTerminalAuto;
+        private TripleHotkeyButton _btnHotkeyTerminales;
+        private TripleHotkeyButton _btnHotkeyExtremo;
+        private string _tripleSpecialMode = "";
+        private bool _terminalAutoActive = false;
+        private readonly Random _randomGen = new Random();
 
         private TextBox _txtQuickNumber;
         private TextBox _txtAmount;
@@ -409,7 +528,7 @@ namespace MHplayTaquilla
 
         private void BuildLeftBoardColumn()
         {
-            // Clean neutral card for Animalitos 0, 00, 1..36 (+ extras)
+            // Clean neutral card for Animalitos 0, 00, 1..36 (+ extras) or Triples Modes
             Panel leftCard = new Panel
             {
                 Dock = DockStyle.Fill,
@@ -419,6 +538,16 @@ namespace MHplayTaquilla
                 Padding = new Padding(6)
             };
             _posGrid.Controls.Add(leftCard, 0, 0);
+
+            _panelAnimalBoardHost = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(17, 23, 36),
+                Padding = new Padding(0),
+                Margin = new Padding(0),
+                Visible = true
+            };
+            leftCard.Controls.Add(_panelAnimalBoardHost);
 
             Panel boardHeader = new Panel
             {
@@ -438,7 +567,7 @@ namespace MHplayTaquilla
                 AutoEllipsis = true
             };
             boardHeader.Controls.Add(_lblBoardProductInfo);
-            leftCard.Controls.Add(boardHeader);
+            _panelAnimalBoardHost.Controls.Add(boardHeader);
 
             // Top 0 & 00 Row
             _tblZeroRow = new TableLayoutPanel
@@ -453,7 +582,7 @@ namespace MHplayTaquilla
             _tblZeroRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             _tblZeroRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             _tblZeroRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            leftCard.Controls.Add(_tblZeroRow);
+            _panelAnimalBoardHost.Controls.Add(_tblZeroRow);
 
             // Scrollable 3-column Animalitos Grid (1..36 + extras)
             _boardScrollHost = new Panel
@@ -463,7 +592,7 @@ namespace MHplayTaquilla
                 BackColor = Color.FromArgb(17, 23, 36),
                 Padding = new Padding(0, 4, 0, 0)
             };
-            leftCard.Controls.Add(_boardScrollHost);
+            _panelAnimalBoardHost.Controls.Add(_boardScrollHost);
             _boardScrollHost.BringToFront();
 
             _tblAnimals = new TableLayoutPanel
@@ -477,6 +606,538 @@ namespace MHplayTaquilla
             _tblAnimals.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
             _tblAnimals.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
             _boardScrollHost.Controls.Add(_tblAnimals);
+
+            BuildTriplesHotkeysPanel(leftCard);
+        }
+
+        private void BuildTriplesHotkeysPanel(Panel leftCard)
+        {
+            _panelTriplesHotkeys = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(22, 20, 38),
+                Padding = new Padding(8),
+                Visible = false,
+                AutoScroll = true
+            };
+            leftCard.Controls.Add(_panelTriplesHotkeys);
+
+            Panel innerCard = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                BackColor = Color.FromArgb(22, 20, 38),
+                Padding = new Padding(6)
+            };
+            innerCard.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                if (innerCard.ClientSize.Width <= 4 || innerCard.ClientSize.Height <= 4) return;
+                pe.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (Pen borderPen = new Pen(Color.FromArgb(72, 63, 114), 1.5f))
+                using (GraphicsPath path = CreateRoundedPathRect(new Rectangle(1, 1, innerCard.ClientSize.Width - 3, innerCard.ClientSize.Height - 3), 10))
+                {
+                    pe.Graphics.DrawPath(borderPen, path);
+                }
+            };
+            _panelTriplesHotkeys.Controls.Add(innerCard);
+
+            TableLayoutPanel buttonsTbl = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 1,
+                RowCount = 8,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0),
+                Padding = new Padding(2)
+            };
+            buttonsTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            innerCard.Controls.Add(buttonsTbl);
+
+            _btnHotkeySerie = CreateHotkeyButton("Serie", "F2", "〜", delegate { ToggleTripleSpecialMode("serie"); });
+            _btnHotkeyPermuta = CreateHotkeyButton("Permuta", "F3", "⇄", delegate { ToggleTripleSpecialMode("permuta"); });
+            _btnHotkeyPuntaCola = CreateHotkeyButton("Punta y Cola", "F4", "◫", delegate { ToggleTripleSpecialMode("punta_cola"); });
+            _btnHotkeyBarrida = CreateHotkeyButton("Barrida", "F6", "⇉", delegate { ToggleTripleSpecialMode("barrida"); });
+            _btnHotkeyTerminalAuto = CreateHotkeyButton("Terminal Auto", "F7", "T.", delegate { ToggleTripleSpecialMode("terminal_auto"); });
+            _btnHotkeyTerminalAuto.SubtitleText = "Inactivo";
+            _btnHotkeyTerminales = CreateHotkeyButton("Terminales", "F9", "◎", delegate { ToggleTripleSpecialMode("terminales"); });
+            _btnHotkeyExtremo = CreateHotkeyButton("Extremo", "F11", "⟷", delegate { ToggleTripleSpecialMode("extremo"); });
+
+            TripleHotkeyButton[] btns = new TripleHotkeyButton[]
+            {
+                _btnHotkeySerie,
+                _btnHotkeyPermuta,
+                _btnHotkeyPuntaCola,
+                _btnHotkeyBarrida,
+                _btnHotkeyTerminalAuto,
+                _btnHotkeyTerminales,
+                _btnHotkeyExtremo
+            };
+
+            for (int i = 0; i < btns.Length; i++)
+            {
+                buttonsTbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 58f));
+                TripleHotkeyButton b = btns[i];
+                b.Dock = DockStyle.Fill;
+                b.Margin = new Padding(2, 3, 2, 3);
+                buttonsTbl.Controls.Add(b, 0, i);
+            }
+
+            buttonsTbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
+            Panel footerRow = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
+            Label lblHint = new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = new Font("Segoe UI", 7.8f, FontStyle.Regular),
+                ForeColor = Color.FromArgb(148, 163, 184),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Text = "Atajo [F2..F11] o clic para modalidad · [F12] Vender"
+            };
+            Button btnNormal = new Button
+            {
+                Text = "Normal",
+                Dock = DockStyle.Right,
+                Width = 64,
+                Margin = new Padding(0, 4, 0, 4),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(30, 36, 56),
+                ForeColor = Color.FromArgb(203, 213, 225),
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnNormal.FlatAppearance.BorderColor = Color.FromArgb(74, 66, 120);
+            btnNormal.Click += delegate
+            {
+                _tripleSpecialMode = "";
+                UpdateTripleHotkeysVisuals();
+                UpdateQuickNumberPlaceholder();
+                if (_txtQuickNumber != null) _txtQuickNumber.Focus();
+            };
+            footerRow.Controls.Add(lblHint);
+            footerRow.Controls.Add(btnNormal);
+            buttonsTbl.Controls.Add(footerRow, 0, 7);
+        }
+
+        private static GraphicsPath CreateRoundedPathRect(Rectangle rect, int radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            int d = radius * 2;
+            path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+            path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+            path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private TripleHotkeyButton CreateHotkeyButton(string text, string hotkey, string icon, EventHandler onClick)
+        {
+            var btn = new TripleHotkeyButton
+            {
+                Text = text,
+                HotkeyText = hotkey,
+                IconSymbol = icon,
+                Height = 50
+            };
+            if (onClick != null) btn.Click += onClick;
+            return btn;
+        }
+
+        private void ToggleTripleSpecialMode(string mode)
+        {
+            if (mode == "terminal_auto")
+            {
+                _terminalAutoActive = !_terminalAutoActive;
+                if (_btnHotkeyTerminalAuto != null)
+                {
+                    _btnHotkeyTerminalAuto.SubtitleText = _terminalAutoActive ? "Activo" : "Inactivo";
+                    _btnHotkeyTerminalAuto.IsActiveMode = _terminalAutoActive;
+                    _btnHotkeyTerminalAuto.Invalidate();
+                }
+                if (_terminalAutoActive)
+                {
+                    GenerateRandomTerminalAuto();
+                }
+                UpdateQuickNumberPlaceholder();
+                if (_txtQuickNumber != null) _txtQuickNumber.Focus();
+                return;
+            }
+
+            if (_tripleSpecialMode == mode)
+            {
+                _tripleSpecialMode = "";
+            }
+            else
+            {
+                _tripleSpecialMode = mode;
+            }
+
+            UpdateTripleHotkeysVisuals();
+            UpdateQuickNumberPlaceholder();
+            if (_txtQuickNumber != null) _txtQuickNumber.Focus();
+        }
+
+        private void GenerateRandomTerminalAuto()
+        {
+            if (_txtQuickNumber == null) return;
+            int r = _randomGen.Next(0, 100);
+            _txtQuickNumber.Text = r.ToString("D2");
+            _txtQuickNumber.SelectAll();
+        }
+
+        private void UpdateTripleHotkeysVisuals()
+        {
+            if (_btnHotkeySerie != null)
+            {
+                _btnHotkeySerie.IsActiveMode = (_tripleSpecialMode == "serie");
+                _btnHotkeySerie.Invalidate();
+            }
+            if (_btnHotkeyPermuta != null)
+            {
+                _btnHotkeyPermuta.IsActiveMode = (_tripleSpecialMode == "permuta");
+                _btnHotkeyPermuta.Invalidate();
+            }
+            if (_btnHotkeyPuntaCola != null)
+            {
+                _btnHotkeyPuntaCola.IsActiveMode = (_tripleSpecialMode == "punta_cola");
+                _btnHotkeyPuntaCola.Invalidate();
+            }
+            if (_btnHotkeyBarrida != null)
+            {
+                _btnHotkeyBarrida.IsActiveMode = (_tripleSpecialMode == "barrida");
+                _btnHotkeyBarrida.Invalidate();
+            }
+            if (_btnHotkeyTerminalAuto != null)
+            {
+                _btnHotkeyTerminalAuto.IsActiveMode = _terminalAutoActive;
+                _btnHotkeyTerminalAuto.SubtitleText = _terminalAutoActive ? "Activo" : "Inactivo";
+                _btnHotkeyTerminalAuto.Invalidate();
+            }
+            if (_btnHotkeyTerminales != null)
+            {
+                _btnHotkeyTerminales.IsActiveMode = (_tripleSpecialMode == "terminales");
+                _btnHotkeyTerminales.Invalidate();
+            }
+            if (_btnHotkeyExtremo != null)
+            {
+                _btnHotkeyExtremo.IsActiveMode = (_tripleSpecialMode == "extremo");
+                _btnHotkeyExtremo.Invalidate();
+            }
+        }
+
+        private void UpdateQuickNumberPlaceholder()
+        {
+            if (_lblPosFeedback == null) return;
+            if (_centerMode != "triples")
+            {
+                _lblPosFeedback.ForeColor = Theme.EmeraldText;
+                return;
+            }
+
+            if (_tripleSpecialMode == "permuta")
+            {
+                _lblPosFeedback.ForeColor = Color.FromArgb(165, 180, 252);
+                _lblPosFeedback.Text = "[F3 Permuta] Ingresa 3 digitos (ej: 123) para generar todas sus combinaciones.";
+            }
+            else if (_tripleSpecialMode == "serie")
+            {
+                _lblPosFeedback.ForeColor = Color.FromArgb(165, 180, 252);
+                _lblPosFeedback.Text = "[F2 Serie] Ingresa terminal 2 digitos (ej: 25 -> 025..925) o con comodin (ej: 1X4).";
+            }
+            else if (_tripleSpecialMode == "punta_cola")
+            {
+                _lblPosFeedback.ForeColor = Color.FromArgb(165, 180, 252);
+                _lblPosFeedback.Text = "[F4 Punta y Cola] Ingresa 3 digitos (ej: 456) -> Punta (450..459) y Cola (056..956).";
+            }
+            else if (_tripleSpecialMode == "barrida")
+            {
+                _lblPosFeedback.ForeColor = Color.FromArgb(165, 180, 252);
+                _lblPosFeedback.Text = "[F6 Barrida] Ingresa rango (ej: 100-110) o decena (ej: 12 -> 120..129).";
+            }
+            else if (_tripleSpecialMode == "terminales")
+            {
+                _lblPosFeedback.ForeColor = Color.FromArgb(165, 180, 252);
+                _lblPosFeedback.Text = "[F9 Terminales] Ingresa terminal 2 digitos (ej: 45 -> 045..945).";
+            }
+            else if (_tripleSpecialMode == "extremo")
+            {
+                _lblPosFeedback.ForeColor = Color.FromArgb(165, 180, 252);
+                _lblPosFeedback.Text = "[F11 Extremo] Ingresa extremos (ej: 1 3 -> 103..193 o 1X3).";
+            }
+            else if (_terminalAutoActive)
+            {
+                _lblPosFeedback.ForeColor = Color.FromArgb(52, 211, 153);
+                _lblPosFeedback.Text = "[F7 Terminal Auto Activo] Terminal aleatorio generado. Presiona Enter para apostar.";
+            }
+            else
+            {
+                _lblPosFeedback.ForeColor = Color.FromArgb(148, 163, 184);
+                _lblPosFeedback.Text = "Modalidad Triples: Ingresa numero de 3 digitos (ej: 123). Vender con [F12].";
+            }
+        }
+
+        private void UpdateSellButtonText()
+        {
+            if (_btnSellPrint == null) return;
+            if (_centerMode == "triples")
+            {
+                _btnSellPrint.Text = (_printerSettings != null && _printerSettings.auto_print == 1)
+                    ? "Vender e Imprimir (F12)"
+                    : "Vender Ticket (F12)";
+            }
+            else
+            {
+                _btnSellPrint.Text = (_printerSettings != null && _printerSettings.auto_print == 1)
+                    ? "Vender e Imprimir (F2 / F12)"
+                    : "Vender Ticket (F2 / F12)";
+            }
+        }
+
+        private void SubmitTripleSpecialEntry(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                _lblPosFeedback.ForeColor = Theme.RoseText;
+                _lblPosFeedback.Text = "Ingresa el numero para la modalidad seleccionada.";
+                return;
+            }
+
+            var generatedTriples = new List<string>();
+            string clean = raw.Trim().ToUpperInvariant();
+
+            if (_tripleSpecialMode == "permuta")
+            {
+                string norm = clean;
+                if (norm.Length == 1 || norm.Length == 2) norm = norm.PadLeft(3, '0');
+                if (norm.Length != 3 || !char.IsDigit(norm[0]) || !char.IsDigit(norm[1]) || !char.IsDigit(norm[2]))
+                {
+                    _lblPosFeedback.ForeColor = Theme.RoseText;
+                    _lblPosFeedback.Text = "Permuta requiere un numero de 3 digitos (ej: 123).";
+                    return;
+                }
+
+                char[] arr = new char[] { norm[0], norm[1], norm[2] };
+                var perms = new HashSet<string>();
+                int[][] orders = new int[][]
+                {
+                    new int[] { 0, 1, 2 },
+                    new int[] { 0, 2, 1 },
+                    new int[] { 1, 0, 2 },
+                    new int[] { 1, 2, 0 },
+                    new int[] { 2, 0, 1 },
+                    new int[] { 2, 1, 0 }
+                };
+                for (int i = 0; i < orders.Length; i++)
+                {
+                    string p = new string(new char[] { arr[orders[i][0]], arr[orders[i][1]], arr[orders[i][2]] });
+                    perms.Add(p);
+                }
+
+                foreach (string p in perms)
+                {
+                    generatedTriples.Add(p);
+                }
+                generatedTriples.Sort(StringComparer.Ordinal);
+            }
+            else if (_tripleSpecialMode == "serie")
+            {
+                if (clean.Length == 3 && (clean[1] == 'X' || clean[1] == '-' || clean[1] == '*' || clean[1] == '?'))
+                {
+                    char c1 = clean[0];
+                    char c3 = clean[2];
+                    if (char.IsDigit(c1) && char.IsDigit(c3))
+                    {
+                        for (int d = 0; d <= 9; d++)
+                        {
+                            generatedTriples.Add(new string(new char[] { c1, (char)('0' + d), c3 }));
+                        }
+                    }
+                }
+                else if (clean.Length == 3 && (clean[0] == 'X' || clean[0] == '-' || clean[0] == '*' || clean[0] == '?'))
+                {
+                    char c2 = clean[1];
+                    char c3 = clean[2];
+                    if (char.IsDigit(c2) && char.IsDigit(c3))
+                    {
+                        for (int d = 0; d <= 9; d++)
+                        {
+                            generatedTriples.Add(new string(new char[] { (char)('0' + d), c2, c3 }));
+                        }
+                    }
+                }
+                else
+                {
+                    string terminal = clean;
+                    if (terminal.Length == 3) terminal = terminal.Substring(1, 2);
+                    else if (terminal.Length == 1) terminal = "0" + terminal;
+
+                    if (terminal.Length == 2 && char.IsDigit(terminal[0]) && char.IsDigit(terminal[1]))
+                    {
+                        for (int d = 0; d <= 9; d++)
+                        {
+                            generatedTriples.Add(d.ToString() + terminal);
+                        }
+                    }
+                    else
+                    {
+                        _lblPosFeedback.ForeColor = Theme.RoseText;
+                        _lblPosFeedback.Text = "Serie requiere un terminal de 2 digitos (ej: 25 -> 025..925).";
+                        return;
+                    }
+                }
+            }
+            else if (_tripleSpecialMode == "punta_cola")
+            {
+                string norm = clean;
+                if (norm.Length == 1 || norm.Length == 2) norm = norm.PadLeft(3, '0');
+                if (norm.Length != 3 || !char.IsDigit(norm[0]) || !char.IsDigit(norm[1]) || !char.IsDigit(norm[2]))
+                {
+                    _lblPosFeedback.ForeColor = Theme.RoseText;
+                    _lblPosFeedback.Text = "Punta y Cola requiere un numero de 3 digitos (ej: 456).";
+                    return;
+                }
+
+                string puntaPrefix = norm.Substring(0, 2);
+                string colaSuffix = norm.Substring(1, 2);
+
+                var unique = new HashSet<string>();
+                for (int d = 0; d <= 9; d++)
+                {
+                    unique.Add(puntaPrefix + d.ToString());
+                    unique.Add(d.ToString() + colaSuffix);
+                }
+
+                foreach (string t in unique)
+                {
+                    generatedTriples.Add(t);
+                }
+                generatedTriples.Sort(StringComparer.Ordinal);
+            }
+            else if (_tripleSpecialMode == "barrida")
+            {
+                if (clean.Contains("-") || clean.Contains(" ") || clean.Contains(".."))
+                {
+                    string[] parts = clean.Split(new char[] { '-', ' ', '.', '/' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 2)
+                    {
+                        int start, end;
+                        if (int.TryParse(parts[0], out start) && int.TryParse(parts[1], out end))
+                        {
+                            if (start > end) { int tmp = start; start = end; end = tmp; }
+                            if (end - start > 100)
+                            {
+                                _lblPosFeedback.ForeColor = Theme.RoseText;
+                                _lblPosFeedback.Text = "El rango de la barrida no puede superar 100 triples.";
+                                return;
+                            }
+                            for (int i = start; i <= end; i++)
+                            {
+                                if (i >= 0 && i <= 999)
+                                {
+                                    generatedTriples.Add(i.ToString("D3"));
+                                }
+                            }
+                        }
+                    }
+                }
+                else if (clean.Length == 2 && char.IsDigit(clean[0]) && char.IsDigit(clean[1]))
+                {
+                    for (int d = 0; d <= 9; d++)
+                    {
+                        generatedTriples.Add(clean + d.ToString());
+                    }
+                }
+                else if (clean.Length == 1 && char.IsDigit(clean[0]))
+                {
+                    for (int d = 0; d <= 9; d++)
+                    {
+                        generatedTriples.Add(clean + "0" + d.ToString());
+                    }
+                }
+                else
+                {
+                    _lblPosFeedback.ForeColor = Theme.RoseText;
+                    _lblPosFeedback.Text = "Barrida requiere un rango (ej: 100-110) o decena (ej: 12).";
+                    return;
+                }
+            }
+            else if (_tripleSpecialMode == "terminales")
+            {
+                string term = clean;
+                if (term.Length == 1) term = "0" + term;
+                if (term.Length == 3) term = term.Substring(1, 2);
+
+                if (term.Length == 2 && char.IsDigit(term[0]) && char.IsDigit(term[1]))
+                {
+                    for (int d = 0; d <= 9; d++)
+                    {
+                        generatedTriples.Add(d.ToString() + term);
+                    }
+                }
+                else
+                {
+                    _lblPosFeedback.ForeColor = Theme.RoseText;
+                    _lblPosFeedback.Text = "Terminales requiere 2 digitos (ej: 45 -> 045..945).";
+                    return;
+                }
+            }
+            else if (_tripleSpecialMode == "extremo")
+            {
+                char first = ' ';
+                char last = ' ';
+                if (clean.Length == 3 && (clean[1] == 'X' || clean[1] == '-' || clean[1] == '*' || clean[1] == ' ' || clean[1] == '?'))
+                {
+                    first = clean[0];
+                    last = clean[2];
+                }
+                else if (clean.Length == 2 && char.IsDigit(clean[0]) && char.IsDigit(clean[1]))
+                {
+                    first = clean[0];
+                    last = clean[1];
+                }
+                else if (clean.Contains(" "))
+                {
+                    string[] p = clean.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (p.Length >= 2 && p[0].Length > 0 && p[1].Length > 0)
+                    {
+                        first = p[0][0];
+                        last = p[1][0];
+                    }
+                }
+
+                if (char.IsDigit(first) && char.IsDigit(last))
+                {
+                    for (int d = 0; d <= 9; d++)
+                    {
+                        generatedTriples.Add(new string(new char[] { first, (char)('0' + d), last }));
+                    }
+                }
+                else
+                {
+                    _lblPosFeedback.ForeColor = Theme.RoseText;
+                    _lblPosFeedback.Text = "Extremo requiere 2 digitos extremos (ej: 1 3 -> 103..193 o 1X3).";
+                    return;
+                }
+            }
+
+            if (generatedTriples.Count == 0)
+            {
+                _lblPosFeedback.ForeColor = Theme.RoseText;
+                _lblPosFeedback.Text = "No se generaron combinaciones validas para " + raw;
+                return;
+            }
+
+            AddAnimalPlays(generatedTriples);
+            _txtQuickNumber.Text = "";
+
+            if (_terminalAutoActive)
+            {
+                GenerateRandomTerminalAuto();
+            }
+            else
+            {
+                _txtQuickNumber.Focus();
+            }
         }
 
         private void BuildCenterDrawsColumn()
@@ -1949,6 +2610,26 @@ namespace MHplayTaquilla
             _btnModeTripleta.BackColor = (mode == "tripleta") ? Color.FromArgb(217, 119, 6) : Color.FromArgb(37, 41, 64);
             _btnModeOtros.BackColor = (mode == "otros") ? Theme.IndigoAccent : Color.FromArgb(37, 41, 64);
 
+            if (_panelAnimalBoardHost != null && _panelTriplesHotkeys != null)
+            {
+                if (mode == "triples")
+                {
+                    _panelAnimalBoardHost.Visible = false;
+                    _panelTriplesHotkeys.Visible = true;
+                    _panelTriplesHotkeys.BringToFront();
+                    _panelTriplesHotkeys.PerformLayout();
+                    UpdateTripleHotkeysVisuals();
+                }
+                else
+                {
+                    _panelTriplesHotkeys.Visible = false;
+                    _panelAnimalBoardHost.Visible = true;
+                    _panelAnimalBoardHost.BringToFront();
+                    _panelAnimalBoardHost.PerformLayout();
+                    _tripleSpecialMode = "";
+                }
+            }
+
             if (mode != "tripleta")
             {
                 _comboSlots.Clear();
@@ -1962,37 +2643,23 @@ namespace MHplayTaquilla
 
             PopulateProductFilterCombo();
 
-            // Ensure at least first open draw in the selected mode is checked
-            bool hasSelectedInMode = false;
+            // Mantener solo selecciones que el usuario haya hecho explícitamente (sin forzar sorteo)
             var kept = new HashSet<string>();
             foreach (DrawOption opt in _allDrawOptions)
             {
                 if (!opt.Closed && ProductMatchesMode(opt.Product, mode) && _selectedDrawKeys.Contains(opt.Key))
                 {
                     kept.Add(opt.Key);
-                    hasSelectedInMode = true;
                 }
             }
             _selectedDrawKeys.Clear();
-            if (hasSelectedInMode)
-            {
-                foreach (string k in kept) _selectedDrawKeys.Add(k);
-            }
-            else
-            {
-                foreach (DrawOption opt in _allDrawOptions)
-                {
-                    if (!opt.Closed && ProductMatchesMode(opt.Product, mode))
-                    {
-                        _selectedDrawKeys.Add(opt.Key);
-                        break;
-                    }
-                }
-            }
+            foreach (string k in kept) _selectedDrawKeys.Add(k);
 
             RenderDrawChecklist();
             UpdateComboBuilderUi();
             RenderAnimalBoard();
+            UpdateSellButtonText();
+            UpdateQuickNumberPlaceholder();
         }
 
         private List<DrawOption> GetVisibleDrawOptions()
@@ -2987,6 +3654,13 @@ namespace MHplayTaquilla
                 }
                 return;
             }
+
+            if (_centerMode == "triples" && !string.IsNullOrEmpty(_tripleSpecialMode))
+            {
+                SubmitTripleSpecialEntry(raw);
+                return;
+            }
+
             string[] tokens = raw.Split(new char[] { ' ', ',', ';', '\t', '-' }, StringSplitOptions.RemoveEmptyEntries);
             if (IsComboModeActive())
             {
@@ -3036,9 +3710,40 @@ namespace MHplayTaquilla
                 return;
             }
 
-            AddAnimalPlays(new List<string>(tokens));
+            if (_centerMode == "triples" && _terminalAutoActive)
+            {
+                var expanded = new List<string>();
+                foreach (string tok in tokens)
+                {
+                    string cleanTok = tok.Trim();
+                    if (cleanTok.Length == 2 && char.IsDigit(cleanTok[0]) && char.IsDigit(cleanTok[1]))
+                    {
+                        for (int d = 0; d <= 9; d++)
+                        {
+                            expanded.Add(d.ToString() + cleanTok);
+                        }
+                    }
+                    else
+                    {
+                        expanded.Add(cleanTok);
+                    }
+                }
+                AddAnimalPlays(expanded);
+            }
+            else
+            {
+                AddAnimalPlays(new List<string>(tokens));
+            }
             _txtQuickNumber.Text = "";
-            _txtQuickNumber.Focus();
+
+            if (_terminalAutoActive && _centerMode == "triples")
+            {
+                GenerateRandomTerminalAuto();
+            }
+            else
+            {
+                _txtQuickNumber.Focus();
+            }
         }
 
         private double GetEffectiveMaxBet(LotteryProduct product, string animalNumber)
@@ -3471,9 +4176,7 @@ namespace MHplayTaquilla
             }
             finally
             {
-                _btnSellPrint.Text = (_printerSettings != null && _printerSettings.auto_print == 1)
-                    ? "Vender e Imprimir (F2)"
-                    : "Vender Ticket (F2)";
+                UpdateSellButtonText();
                 _btnSellPrint.Enabled = _plays.Count > 0;
             }
         }
@@ -3507,20 +4210,81 @@ namespace MHplayTaquilla
         private void OnGlobalKeyDown(object sender, KeyEventArgs e)
         {
             if (!_viewVender.Visible) return;
-            if (e.KeyCode == Keys.F2)
+
+            if (_centerMode == "triples")
             {
-                e.Handled = true;
-                Task ignored = SellTicketAsync();
+                if (e.KeyCode == Keys.F2)
+                {
+                    e.Handled = true;
+                    ToggleTripleSpecialMode("serie");
+                    return;
+                }
+                else if (e.KeyCode == Keys.F3)
+                {
+                    e.Handled = true;
+                    ToggleTripleSpecialMode("permuta");
+                    return;
+                }
+                else if (e.KeyCode == Keys.F4)
+                {
+                    e.Handled = true;
+                    ToggleTripleSpecialMode("punta_cola");
+                    return;
+                }
+                else if (e.KeyCode == Keys.F6)
+                {
+                    e.Handled = true;
+                    ToggleTripleSpecialMode("barrida");
+                    return;
+                }
+                else if (e.KeyCode == Keys.F7)
+                {
+                    e.Handled = true;
+                    ToggleTripleSpecialMode("terminal_auto");
+                    return;
+                }
+                else if (e.KeyCode == Keys.F9)
+                {
+                    e.Handled = true;
+                    ToggleTripleSpecialMode("terminales");
+                    return;
+                }
+                else if (e.KeyCode == Keys.F11)
+                {
+                    e.Handled = true;
+                    ToggleTripleSpecialMode("extremo");
+                    return;
+                }
+                else if (e.KeyCode == Keys.F12)
+                {
+                    e.Handled = true;
+                    Task ignored = SellTicketAsync();
+                    return;
+                }
+                else if (e.KeyCode == Keys.F8)
+                {
+                    e.Handled = true;
+                    ReprintLastTicket();
+                    return;
+                }
             }
-            else if (e.KeyCode == Keys.F4)
+            else
             {
-                e.Handled = true;
-                OpenVerifyPayDialog();
-            }
-            else if (e.KeyCode == Keys.F8)
-            {
-                e.Handled = true;
-                ReprintLastTicket();
+                if (e.KeyCode == Keys.F2 || e.KeyCode == Keys.F12)
+                {
+                    e.Handled = true;
+                    Task ignored = SellTicketAsync();
+                }
+                else if (e.KeyCode == Keys.F4)
+                {
+                    e.Handled = true;
+                    OpenVerifyPayDialog();
+                }
+                else if (e.KeyCode == Keys.F8)
+                {
+                    e.Handled = true;
+                    ReprintLastTicket();
+                }
             }
         }
 

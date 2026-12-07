@@ -41,7 +41,7 @@ export default function TaquillaApp() {
     setWorkspaceError(null);
     const [hResult, pResult, prResult, permResult] = await Promise.allSettled([
       api.getHierarchy(),
-      api.getProducts(),
+      api.getProductsLite(),
       api.getPrinterSettings(),
       api.getMyPermissions(),
     ]);
@@ -69,6 +69,28 @@ export default function TaquillaApp() {
         ? pVal.products
         : [];
       setProducts(nextProducts);
+
+      const productsNeedingImages = nextProducts.filter((prod) =>
+        prod.animals?.some((a) => a.has_image && !a.image_url)
+      );
+      if (productsNeedingImages.length > 0) {
+        void (async () => {
+          for (const prod of productsNeedingImages) {
+            try {
+              const res = await api.getProductAnimals(prod.id);
+              if (res && Array.isArray(res.animals)) {
+                setProducts((prev) =>
+                  prev.map((item) =>
+                    item.id === prod.id ? {...item, animals: res.animals} : item
+                  )
+                );
+              }
+            } catch {
+              // Keep lite animals if single product image fetch fails
+            }
+          }
+        })();
+      }
     } else {
       const msg = pResult.reason instanceof Error ? pResult.reason.message : String(pResult.reason);
       errors.push(`Productos: ${msg}`);

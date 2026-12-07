@@ -213,6 +213,33 @@ export const api = {
 
   getProducts: () => rpc<{products: LotteryProduct[]}>('mhplay_get_products'),
 
+  getProductsLite: async (): Promise<{products: LotteryProduct[]}> => {
+    try {
+      return await rpc<{products: LotteryProduct[]}>('mhplay_get_products_lite');
+    } catch (err) {
+      if (err instanceof SchemaNotMigratedError) {
+        return rpc<{products: LotteryProduct[]}>('mhplay_get_products');
+      }
+      throw err;
+    }
+  },
+
+  getProductAnimals: async (
+    productId: number
+  ): Promise<{product_id: number; animals: AnimalitoEntry[]} | null> => {
+    try {
+      return await rpc<{product_id: number; animals: AnimalitoEntry[]}>(
+        'mhplay_get_product_animals',
+        {p_product_id: productId}
+      );
+    } catch (err) {
+      if (err instanceof SchemaNotMigratedError) {
+        return null;
+      }
+      throw err;
+    }
+  },
+
   createProduct: (payload: {
     name: string;
     code: string;

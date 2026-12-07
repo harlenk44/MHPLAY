@@ -293,7 +293,7 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
     if (!autoSyncEnabled || products.length === 0) return;
     const initialTimer = window.setTimeout(() => {
       runCrossSyncNow().catch(() => {});
-    }, 2500);
+    }, 5000);
     const intervalTimer = window.setInterval(() => {
       runCrossSyncNow().catch(() => {});
     }, Math.max(1, autoSyncIntervalMin) * 60_000);
@@ -371,8 +371,7 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
 
   useEffect(() => {
     loadLimitsAndRbac();
-    onRefreshWorkspace().catch(() => {});
-  }, [loadLimitsAndRbac, onRefreshWorkspace]);
+  }, [loadLimitsAndRbac]);
 
   const availableDrawTimes = useMemo(() => {
     const pid = Number(monitorProductId);

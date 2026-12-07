@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {BancaLoginScreen} from './components/BancaLoginScreen';
 import {BancaWorkspace} from './components/BancaWorkspace';
 import {MasterAdminWorkspace} from './components/MasterAdminWorkspace';
@@ -40,6 +40,7 @@ export default function BancaApp() {
   const [ticketToPrint, setTicketToPrint] = useState<Ticket | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const workspaceInFlightRef = useRef<Promise<void> | null>(null);
 
   const checkAuthStatus = useCallback(() => {
     setBooting(true);
@@ -62,56 +63,71 @@ export default function BancaApp() {
   }, [checkAuthStatus]);
 
   const loadWorkspaceData = useCallback(async () => {
-    setWorkspaceError(null);
-    const [hResult, pResult, prResult, permResult] = await Promise.allSettled([
-      api.getHierarchy(),
-      api.getProducts(),
-      api.getPrinterSettings(),
-      api.getMyPermissions(),
-    ]);
-
-    const errors: string[] = [];
-
-    if (hResult.status === 'fulfilled') {
-      const hVal = hResult.value as {nodes?: HierarchyNode[]} | HierarchyNode[] | null;
-      const nextNodes = Array.isArray(hVal)
-        ? hVal
-        : Array.isArray(hVal?.nodes)
-        ? hVal.nodes
-        : [];
-      setNodes(nextNodes);
-    } else {
-      const msg = hResult.reason instanceof Error ? hResult.reason.message : String(hResult.reason);
-      errors.push(`Red Jerárquica: ${msg}`);
+    if (workspaceInFlightRef.current) {
+      return workspaceInFlightRef.current;
     }
 
-    if (pResult.status === 'fulfilled') {
-      const pVal = pResult.value as {products?: LotteryProduct[]} | LotteryProduct[] | null;
-      const nextProducts = Array.isArray(pVal)
-        ? pVal
-        : Array.isArray(pVal?.products)
-        ? pVal.products
-        : [];
-      setProducts(nextProducts);
-    } else {
-      const msg = pResult.reason instanceof Error ? pResult.reason.message : String(pResult.reason);
-      errors.push(`Productos: ${msg}`);
-    }
+    const run = (async () => {
+      setWorkspaceError(null);
+      const [hResult, pResult, prResult, permResult] = await Promise.allSettled([
+        api.getHierarchy(),
+        api.getProductsLite(),
+        api.getPrinterSettings(),
+        api.getMyPermissions(),
+      ]);
 
-    if (prResult.status === 'fulfilled' && prResult.value?.settings) {
-      setPrinterSettings(prResult.value.settings);
-    } else {
-      setPrinterSettings(DEFAULT_PRINTER);
-    }
+      const errors: string[] = [];
 
-    if (permResult.status === 'fulfilled' && permResult.value?.permissions) {
-      setPermissions(permResult.value.permissions);
-    } else {
-      setPermissions(DEFAULT_EFFECTIVE_PERMISSIONS);
-    }
+      if (hResult.status === 'fulfilled') {
+        const hVal = hResult.value as {nodes?: HierarchyNode[]} | HierarchyNode[] | null;
+        const nextNodes = Array.isArray(hVal)
+          ? hVal
+          : Array.isArray(hVal?.nodes)
+          ? hVal.nodes
+          : [];
+        setNodes(nextNodes);
+      } else {
+        const msg = hResult.reason instanceof Error ? hResult.reason.message : String(hResult.reason);
+        errors.push(`Red Jerárquica: ${msg}`);
+      }
 
-    if (errors.length > 0) {
-      setWorkspaceError(errors.join(' · '));
+      if (pResult.status === 'fulfilled') {
+        const pVal = pResult.value as {products?: LotteryProduct[]} | LotteryProduct[] | null;
+        const nextProducts = Array.isArray(pVal)
+          ? pVal
+          : Array.isArray(pVal?.products)
+          ? pVal.products
+          : [];
+        setProducts(nextProducts);
+      } else {
+        const msg = pResult.reason instanceof Error ? pResult.reason.message : String(pResult.reason);
+        errors.push(`Productos: ${msg}`);
+      }
+
+      if (prResult.status === 'fulfilled' && prResult.value?.settings) {
+        setPrinterSettings(prResult.value.settings);
+      } else {
+        setPrinterSettings(DEFAULT_PRINTER);
+      }
+
+      if (permResult.status === 'fulfilled' && permResult.value?.permissions) {
+        setPermissions(permResult.value.permissions);
+      } else {
+        setPermissions(DEFAULT_EFFECTIVE_PERMISSIONS);
+      }
+
+      if (errors.length > 0) {
+        setWorkspaceError(errors.join(' · '));
+      }
+    })();
+
+    workspaceInFlightRef.current = run;
+    try {
+      await run;
+    } finally {
+      if (workspaceInFlightRef.current === run) {
+        workspaceInFlightRef.current = null;
+      }
     }
   }, []);
 
