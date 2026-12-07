@@ -44,8 +44,12 @@ jobs:
           npm run build:android
           npx cap sync android
 
-      - name: Aceptar licencias de Android SDK
+      - name: Aceptar licencias de Android SDK de forma explicita
         run: |
+          mkdir -p $ANDROID_HOME/licenses
+          echo "24333f8a43b681623ec8ab05813ef75234f03nil" > $ANDROID_HOME/licenses/android-sdk-license
+          echo "d56f5187479451eabf01fb78af6dfcb131a6485e" >> $ANDROID_HOME/licenses/android-sdk-license
+          echo "84831b9409646a918e30573bab4c9c91346d8abd" > $ANDROID_HOME/licenses/android-sdk-preview-license
           yes | sdkmanager --licenses || true
 
       - name: Asignar version de APK
