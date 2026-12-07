@@ -166,6 +166,7 @@ namespace MHplayTaquilla
                     HttpWebRequest req = (HttpWebRequest)WebRequest.Create(configUrl);
                     req.Method = "GET";
                     req.Accept = "application/json";
+                    req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
                     req.Timeout = 8000;
                     req.ReadWriteTimeout = 8000;
                     req.UserAgent = "MHplay-Taquilla-WinForms/2.0";
@@ -250,9 +251,10 @@ namespace MHplayTaquilla
             req.Method = method;
             req.ContentType = "application/json; charset=utf-8";
             req.Accept = "application/json";
+            req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             req.AllowAutoRedirect = false;
-            req.Timeout = 15000;
-            req.ReadWriteTimeout = 15000;
+            req.Timeout = 20000;
+            req.ReadWriteTimeout = 20000;
             req.UserAgent = "MHplay-Taquilla-WinForms/2.0";
 
             if (IsSupabaseMode)
@@ -507,6 +509,71 @@ namespace MHplayTaquilla
             string raw = IsSupabaseMode
                 ? await RpcRawAsync("mhplay_get_products", null)
                 : await SendRawAsync("GET", "/api/products", null);
+            return ParseProductsFromRaw(raw);
+        }
+
+        public async Task<List<LotteryProduct>> GetProductsLiteAsync()
+        {
+            if (IsSupabaseMode)
+            {
+                try
+                {
+                    string liteRaw = await RpcRawAsync("mhplay_get_products_lite", null);
+                    return ParseProductsFromRaw(liteRaw);
+                }
+                catch
+                {
+                    // Fallback to full RPC if SQL 018 has not been applied yet
+                }
+            }
+            return await GetProductsAsync();
+        }
+
+        public async Task<List<AnimalitoEntry>> GetProductAnimalsAsync(int productId)
+        {
+            if (!IsSupabaseMode || productId <= 0)
+            {
+                return new List<AnimalitoEntry>();
+            }
+            var payload = new Dictionary<string, object>();
+            payload["p_product_id"] = productId;
+            string raw = await RpcRawAsync("mhplay_get_product_animals", payload);
+            object rootObj = _json.DeserializeObject(raw);
+            var rootDict = rootObj as IDictionary<string, object>;
+            if (rootDict == null) return new List<AnimalitoEntry>();
+            object animalsObj = null;
+            if (!rootDict.TryGetValue("animals", out animalsObj)) return new List<AnimalitoEntry>();
+            return ParseAnimalsEnumerable(animalsObj);
+        }
+
+        private List<AnimalitoEntry> ParseAnimalsEnumerable(object animalsObj)
+        {
+            var result = new List<AnimalitoEntry>();
+            var animalsEnum = animalsObj as IEnumerable;
+            if (animalsEnum == null || (animalsObj is string)) return result;
+
+            foreach (object ao in animalsEnum)
+            {
+                var ad = ao as IDictionary<string, object>;
+                if (ad == null) continue;
+                var ae = new AnimalitoEntry();
+                ae.number = GetStr(ad, "number", "");
+                ae.name = GetStr(ad, "name", "");
+                ae.image_url = GetStr(ad, "image_url", GetStr(ad, "imagen_url", null));
+                ae.has_image = GetBool(ad, "has_image", !string.IsNullOrWhiteSpace(ae.image_url));
+                object multObj;
+                if (ad.TryGetValue("multiplier", out multObj) && multObj != null)
+                {
+                    try { ae.multiplier = Convert.ToDouble(multObj, CultureInfo.InvariantCulture); }
+                    catch { ae.multiplier = null; }
+                }
+                result.Add(ae);
+            }
+            return result;
+        }
+
+        private List<LotteryProduct> ParseProductsFromRaw(string raw)
+        {
             try
             {
                 ProductsEnvelope res = _json.Deserialize<ProductsEnvelope>(raw);
@@ -571,26 +638,7 @@ namespace MHplayTaquilla
 
                 object animalsObj = null;
                 if (!d.TryGetValue("animals", out animalsObj)) d.TryGetValue("animales_json", out animalsObj);
-                var animalsEnum = animalsObj as IEnumerable;
-                if (animalsEnum != null && !(animalsObj is string))
-                {
-                    foreach (object ao in animalsEnum)
-                    {
-                        var ad = ao as IDictionary<string, object>;
-                        if (ad == null) continue;
-                        var ae = new AnimalitoEntry();
-                        ae.number = GetStr(ad, "number", "");
-                        ae.name = GetStr(ad, "name", "");
-                        ae.image_url = GetStr(ad, "image_url", GetStr(ad, "imagen_url", null));
-                        object multObj;
-                        if (ad.TryGetValue("multiplier", out multObj) && multObj != null)
-                        {
-                            try { ae.multiplier = Convert.ToDouble(multObj, CultureInfo.InvariantCulture); }
-                            catch { ae.multiplier = null; }
-                        }
-                        p.animals.Add(ae);
-                    }
-                }
+                p.animals = ParseAnimalsEnumerable(animalsObj);
 
                 object timesObj = null;
                 if (!d.TryGetValue("draw_times", out timesObj)) d.TryGetValue("horarios_json", out timesObj);

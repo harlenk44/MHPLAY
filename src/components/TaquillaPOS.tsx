@@ -325,6 +325,46 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     }, 0);
   }, []);
 
+  const extractTerminalsFromTriplesInPlay = useCallback((): string[] => {
+    const result: string[] = [];
+    const seen = new Set<string>();
+
+    for (const p of plays) {
+      const prod = activeProducts.find((pr) => pr.id === p.product_id);
+      const isTriple =
+        p.game_type_code === 'TRIPLES' ||
+        (prod ? isTripleProduct(prod) && !isTripletaProduct(prod) : false);
+      if (!isTriple) continue;
+
+      const num = p.animal_number.trim();
+      if (/^\d{3}$/.test(num)) {
+        const term = num.slice(1);
+        if (!seen.has(term)) {
+          seen.add(term);
+          result.push(term);
+        }
+      }
+    }
+
+    if (result.length === 0 && animalInput.trim()) {
+      const typed = animalInput
+        .split(/[-,\s;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const tok of typed) {
+        if (/^\d{3}$/.test(tok)) {
+          const term = tok.slice(1);
+          if (!seen.has(term)) {
+            seen.add(term);
+            result.push(term);
+          }
+        }
+      }
+    }
+
+    return result;
+  }, [plays, activeProducts, animalInput]);
+
   const toggleTripleSpecialMode = useCallback(
     (mode: TripleSpecialMode | 'terminal_auto') => {
       if (mode === 'terminal_auto') {
@@ -344,11 +384,40 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         });
         return;
       }
+
+      if (mode === 'terminales') {
+        const turningOn = tripleSpecialMode !== 'terminales';
+        setTripleSpecialMode(turningOn ? 'terminales' : '');
+        if (turningOn) {
+          setTerminalAutoActive(false);
+          const extracted = extractTerminalsFromTriplesInPlay();
+          if (extracted.length > 0) {
+            const joined = extracted.join(',');
+            setAnimalInput(joined);
+            setFeedback({
+              type: 'success',
+              text: `[F9 Terminales] Terminales de tus triples en juego: ${joined} · Presiona Enter o [+] para jugar.`,
+            });
+          } else {
+            setFeedback({
+              type: 'error',
+              text: '[F9 Terminales] No hay triples en juego en el ticket. Juega triples o ingresa terminales (ej: 25,35,98).',
+            });
+          }
+        } else {
+          setFeedback(null);
+        }
+        window.setTimeout(() => {
+          animalInputRef.current?.focus();
+        }, 0);
+        return;
+      }
+
       setTripleSpecialMode((prev) => (prev === mode ? '' : mode));
       setFeedback(null);
       animalInputRef.current?.focus();
     },
-    []
+    [tripleSpecialMode, extractTerminalsFromTriplesInPlay]
   );
 
   const toggleProductDraws = (openKeys: string[]) => {
@@ -992,15 +1061,31 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     }
 
     if (mode === 'terminales') {
-      let term = clean;
-      if (term.length === 1) term = `0${term}`;
-      if (term.length === 3) term = term.slice(1);
-      if (/^\d{2}$/.test(term)) {
-        const list: string[] = [];
-        for (let d = 0; d <= 9; d++) list.push(`${d}${term}`);
-        return {triples: list};
+      const tokens = clean
+        .split(/[,\s;]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      if (tokens.length === 0) {
+        return {error: 'Terminales requiere al menos un número de 2 dígitos (ej: 25,35,98).'};
       }
-      return {error: 'Terminales requiere 2 dígitos (ej: 45 -> 045..945).'};
+      const unique = new Set<string>();
+      const list: string[] = [];
+      for (const tok of tokens) {
+        let term = tok;
+        if (/^\d$/.test(term)) term = `0${term}`;
+        else if (/^\d{3}$/.test(term)) term = term.slice(1);
+        if (!/^\d{2}$/.test(term)) {
+          return {error: `Terminal inválido (${tok}). Usa terminales de 2 dígitos (ej: 25,35,98).`};
+        }
+        for (let d = 0; d <= 9; d++) {
+          const triple = `${d}${term}`;
+          if (!unique.has(triple)) {
+            unique.add(triple);
+            list.push(triple);
+          }
+        }
+      }
+      return {triples: list};
     }
 
     if (mode === 'extremo') {
@@ -1481,7 +1566,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                 : tripleSpecialMode === 'barrida'
                 ? '[F6 Barrida] Ej: 100-110 o 12'
                 : tripleSpecialMode === 'terminales'
-                ? '[F9 Terminales] Ej: 45 → 045..945'
+                ? '[F9 Terminales] Terminales de triples en juego (ej: 25,35,98)'
                 : tripleSpecialMode === 'extremo'
                 ? '[F11 Extremo] Ej: 1 3 o 1X3'
                 : terminalAutoActive

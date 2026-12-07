@@ -304,6 +304,7 @@ namespace MHplayTaquilla
         private Button _btnCheckUpdate;
         private Label _lblUpdateStatus;
         private bool _updatePromptShown;
+        private int _hydrateGeneration;
         private System.Windows.Forms.Timer _posDrawClockTimer;
 
         public bool LoggedOutToLogin { get; private set; }
@@ -743,6 +744,59 @@ namespace MHplayTaquilla
             return btn;
         }
 
+        private List<string> ExtractTerminalsFromTriplesInPlay()
+        {
+            var result = new List<string>();
+            var seen = new HashSet<string>();
+
+            if (_plays != null)
+            {
+                foreach (DraftPlay p in _plays)
+                {
+                    if (p == null) continue;
+                    bool isTriple = string.Equals(p.GameTypeCode, "TRIPLES", StringComparison.OrdinalIgnoreCase);
+                    if (!isTriple)
+                    {
+                        LotteryProduct prod = _products.Find(delegate(LotteryProduct pr) { return pr.id == p.ProductId; });
+                        if (prod != null && FormatHelpers.IsTripleProduct(prod) && !FormatHelpers.IsTripletaProduct(prod))
+                        {
+                            isTriple = true;
+                        }
+                    }
+                    if (!isTriple) continue;
+
+                    string num = (p.AnimalNumber ?? "").Trim();
+                    if (num.Length == 3 && char.IsDigit(num[0]) && char.IsDigit(num[1]) && char.IsDigit(num[2]))
+                    {
+                        string term = num.Substring(1, 2);
+                        if (seen.Add(term))
+                        {
+                            result.Add(term);
+                        }
+                    }
+                }
+            }
+
+            if (result.Count == 0 && _txtQuickNumber != null && !string.IsNullOrWhiteSpace(_txtQuickNumber.Text))
+            {
+                string[] typedTokens = _txtQuickNumber.Text.Split(new char[] { ',', ' ', ';', '\t', '-' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string rawTok in typedTokens)
+                {
+                    string num = rawTok.Trim();
+                    if (num.Length == 3 && char.IsDigit(num[0]) && char.IsDigit(num[1]) && char.IsDigit(num[2]))
+                    {
+                        string term = num.Substring(1, 2);
+                        if (seen.Add(term))
+                        {
+                            result.Add(term);
+                        }
+                    }
+                }
+            }
+
+            return result;
+        }
+
         private void ToggleTripleSpecialMode(string mode)
         {
             if (mode == "terminal_auto")
@@ -772,8 +826,42 @@ namespace MHplayTaquilla
                 _tripleSpecialMode = mode;
             }
 
+            if (_tripleSpecialMode == "terminales" && _terminalAutoActive)
+            {
+                _terminalAutoActive = false;
+            }
+
             UpdateTripleHotkeysVisuals();
             UpdateQuickNumberPlaceholder();
+
+            if (_tripleSpecialMode == "terminales")
+            {
+                List<string> extracted = ExtractTerminalsFromTriplesInPlay();
+                if (extracted.Count > 0)
+                {
+                    string joined = string.Join(",", extracted.ToArray());
+                    if (_txtQuickNumber != null)
+                    {
+                        _txtQuickNumber.Text = joined;
+                        _txtQuickNumber.SelectionStart = joined.Length;
+                        _txtQuickNumber.SelectionLength = 0;
+                    }
+                    if (_lblPosFeedback != null)
+                    {
+                        _lblPosFeedback.ForeColor = Theme.EmeraldText;
+                        _lblPosFeedback.Text = "[F9 Terminales] Terminales de tus triples en juego: " + joined + " · Presiona Enter o [+] para jugar.";
+                    }
+                }
+                else
+                {
+                    if (_lblPosFeedback != null)
+                    {
+                        _lblPosFeedback.ForeColor = Theme.AmberText;
+                        _lblPosFeedback.Text = "[F9 Terminales] No hay triples en juego en el ticket. Juega triples o ingresa terminales (ej: 25,35,98).";
+                    }
+                }
+            }
+
             if (_txtQuickNumber != null) _txtQuickNumber.Focus();
         }
 
@@ -857,7 +945,7 @@ namespace MHplayTaquilla
             else if (_tripleSpecialMode == "terminales")
             {
                 _lblPosFeedback.ForeColor = Color.FromArgb(165, 180, 252);
-                _lblPosFeedback.Text = "[F9 Terminales] Ingresa terminal 2 digitos (ej: 45 -> 045..945).";
+                _lblPosFeedback.Text = "[F9 Terminales] Extrae los terminales de tus triples en juego (ej: 25,35,98).";
             }
             else if (_tripleSpecialMode == "extremo")
             {
@@ -1063,22 +1151,38 @@ namespace MHplayTaquilla
             }
             else if (_tripleSpecialMode == "terminales")
             {
-                string term = clean;
-                if (term.Length == 1) term = "0" + term;
-                if (term.Length == 3) term = term.Substring(1, 2);
-
-                if (term.Length == 2 && char.IsDigit(term[0]) && char.IsDigit(term[1]))
-                {
-                    for (int d = 0; d <= 9; d++)
-                    {
-                        generatedTriples.Add(d.ToString() + term);
-                    }
-                }
-                else
+                string[] termTokens = clean.Split(new char[] { ',', ' ', ';', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (termTokens.Length == 0)
                 {
                     _lblPosFeedback.ForeColor = Theme.RoseText;
-                    _lblPosFeedback.Text = "Terminales requiere 2 digitos (ej: 45 -> 045..945).";
+                    _lblPosFeedback.Text = "Terminales requiere al menos un numero de 2 digitos (ej: 25,35,98).";
                     return;
+                }
+
+                var uniqueTriples = new HashSet<string>();
+                foreach (string rawTok in termTokens)
+                {
+                    string term = rawTok.Trim();
+                    if (term.Length == 1 && char.IsDigit(term[0])) term = "0" + term;
+                    else if (term.Length == 3 && char.IsDigit(term[0]) && char.IsDigit(term[1]) && char.IsDigit(term[2])) term = term.Substring(1, 2);
+
+                    if (term.Length == 2 && char.IsDigit(term[0]) && char.IsDigit(term[1]))
+                    {
+                        for (int d = 0; d <= 9; d++)
+                        {
+                            string triple = d.ToString() + term;
+                            if (uniqueTriples.Add(triple))
+                            {
+                                generatedTriples.Add(triple);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _lblPosFeedback.ForeColor = Theme.RoseText;
+                        _lblPosFeedback.Text = "Terminal invalido (" + rawTok + "). Usa terminales de 2 digitos (ej: 25,35,98).";
+                        return;
+                    }
                 }
             }
             else if (_tripleSpecialMode == "extremo")
@@ -2354,52 +2458,129 @@ namespace MHplayTaquilla
             _suppressDrawEvents = false;
         }
 
-        private async Task LoadInitialDataAsync()
+        private async Task<HierarchyNode> SafeRefreshUserAsync()
         {
-            try
+            try { return await _api.RefreshCurrentUserAsync(_user.id); }
+            catch { return null; }
+        }
+
+        private async Task<List<TopeJugada>> SafeGetTopesAsync()
+        {
+            try { return await _api.GetTopesAsync(); }
+            catch { return new List<TopeJugada>(); }
+        }
+
+        private async Task<ServerPrinterSettings> SafeGetPrinterSettingsAsync()
+        {
+            try { return await _api.GetPrinterSettingsAsync(); }
+            catch { return new ServerPrinterSettings(); }
+        }
+
+        private async Task<Dictionary<string, bool>> SafeGetPermissionsAsync()
+        {
+            try { return await _api.GetMyPermissionsAsync(); }
+            catch { return null; }
+        }
+
+        private async Task<List<DrawResult>> SafeGetDrawsAsync(string dateIso)
+        {
+            try { return await _api.GetDrawsAsync(dateIso); }
+            catch { return new List<DrawResult>(); }
+        }
+
+        private async Task HydrateProductAnimalsInBackgroundAsync(int generation)
+        {
+            if (_products == null || _products.Count == 0) return;
+
+            LotteryProduct activeBoard = GetActiveBoardProduct();
+            int activeId = activeBoard != null ? activeBoard.id : 0;
+
+            var queue = new List<LotteryProduct>();
+            foreach (LotteryProduct p in _products)
             {
+                if (p == null || p.animals == null || p.animals.Count == 0) continue;
+                bool needsHydration = false;
+                foreach (AnimalitoEntry a in p.animals)
+                {
+                    if (a != null && a.has_image && string.IsNullOrWhiteSpace(a.image_url))
+                    {
+                        needsHydration = true;
+                        break;
+                    }
+                }
+                if (needsHydration)
+                {
+                    if (p.id == activeId) queue.Insert(0, p);
+                    else queue.Add(p);
+                }
+            }
+
+            foreach (LotteryProduct prod in queue)
+            {
+                if (IsDisposed || generation != _hydrateGeneration) return;
                 try
                 {
-                    HierarchyNode refreshedUser = await _api.RefreshCurrentUserAsync(_user.id);
-                    if (refreshedUser != null)
+                    List<AnimalitoEntry> fullAnimals = await _api.GetProductAnimalsAsync(prod.id);
+                    if (IsDisposed || generation != _hydrateGeneration) return;
+                    if (fullAnimals != null && fullAnimals.Count > 0)
                     {
-                        _user = refreshedUser;
-                        Text = "MHplay Taquilla — " + _user.name + " (" + _user.code + ")";
+                        prod.animals = fullAnimals;
+                        LotteryProduct currentBoard = GetActiveBoardProduct();
+                        if (currentBoard != null && currentBoard.id == prod.id && _centerMode != "triples")
+                        {
+                            RenderAnimalBoard();
+                        }
                     }
                 }
                 catch
                 {
-                    // Conservar usuario de sesion si falla la refrescada de jerarquia
+                    // Silent best-effort background hydration
+                }
+            }
+        }
+
+        private async Task LoadInitialDataAsync()
+        {
+            try
+            {
+                _hydrateGeneration++;
+                int myGen = _hydrateGeneration;
+                if (_lblPosFeedback != null && string.IsNullOrWhiteSpace(_lblPosFeedback.Text))
+                {
+                    _lblPosFeedback.ForeColor = Theme.TextSecondary;
+                    _lblPosFeedback.Text = "Cargando productos y sorteos...";
                 }
 
-                List<LotteryProduct> allProds = await _api.GetProductsAsync();
+                string dateIso = _dtpPosDate.Value.ToString("yyyy-MM-dd");
+
+                Task<HierarchyNode> userTask = SafeRefreshUserAsync();
+                Task<List<LotteryProduct>> prodsTask = _api.GetProductsLiteAsync();
+                Task<List<TopeJugada>> topesTask = SafeGetTopesAsync();
+                Task<ServerPrinterSettings> printerTask = SafeGetPrinterSettingsAsync();
+                Task<Dictionary<string, bool>> permsTask = SafeGetPermissionsAsync();
+                Task<List<DrawResult>> drawsTask = SafeGetDrawsAsync(dateIso);
+
+                await Task.WhenAll(userTask, prodsTask, topesTask, printerTask, permsTask, drawsTask);
+                if (IsDisposed) return;
+
+                HierarchyNode refreshedUser = userTask.Result;
+                if (refreshedUser != null)
+                {
+                    _user = refreshedUser;
+                    Text = "MHplay Taquilla — " + _user.name + " (" + _user.code + ")";
+                }
+
+                List<LotteryProduct> allProds = prodsTask.Result ?? new List<LotteryProduct>();
                 _products = allProds.FindAll(delegate(LotteryProduct p) { return p.active == 1; });
-                try
-                {
-                    _topes = await _api.GetTopesAsync();
-                }
-                catch
-                {
-                    _topes = new List<TopeJugada>();
-                }
-                try
-                {
-                    _printerSettings = await _api.GetPrinterSettingsAsync();
-                }
-                catch
-                {
-                    _printerSettings = new ServerPrinterSettings();
-                }
-                try
-                {
-                    Dictionary<string, bool> perms = await _api.GetMyPermissionsAsync();
-                    bool allowUsd;
-                    _canSellDollars = !(perms != null && perms.TryGetValue("act_vender_dolares", out allowUsd) && !allowUsd);
-                }
-                catch
-                {
-                    _canSellDollars = true;
-                }
+                _topes = topesTask.Result ?? new List<TopeJugada>();
+                _printerSettings = printerTask.Result ?? new ServerPrinterSettings();
+
+                Dictionary<string, bool> perms = permsTask.Result;
+                bool allowUsd;
+                _canSellDollars = !(perms != null && perms.TryGetValue("act_vender_dolares", out allowUsd) && !allowUsd);
+
+                _todayDraws = drawsTask.Result ?? new List<DrawResult>();
+
                 ApplyCurrencyPermission();
                 ApplyPrinterSettingsToForm();
 
@@ -2408,10 +2589,18 @@ namespace MHplayTaquilla
 
                 PopulateProductFilterCombo();
                 PopulateResultsFilters();
-                await ReloadPosDrawsAsync();
+                RebuildDrawOptionsList();
+                RenderDrawChecklist();
                 UpdateComboBuilderUi();
                 RenderAnimalBoard();
                 RefreshSlipGrid();
+
+                if (_lblPosFeedback != null && _lblPosFeedback.Text == "Cargando productos y sorteos...")
+                {
+                    _lblPosFeedback.Text = "";
+                }
+
+                Task bgHydrate = HydrateProductAnimalsInBackgroundAsync(myGen);
             }
             catch (Exception ex)
             {

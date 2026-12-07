@@ -10,12 +10,15 @@ namespace MHplayTaquilla
         static void Main()
         {
             // Indispensable en Windows 7 SP1 para conectar a servidores HTTPS modernos (TLS 1.2)
+            // y habilitar conexiones paralelas sin esperar Expect: 100-continue
             try
             {
                 ServicePointManager.SecurityProtocol =
                     (SecurityProtocolType)3072 |
                     (SecurityProtocolType)768 |
                     SecurityProtocolType.Tls;
+                ServicePointManager.DefaultConnectionLimit = 16;
+                ServicePointManager.Expect100Continue = false;
             }
             catch
             {

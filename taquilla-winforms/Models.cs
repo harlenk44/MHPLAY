@@ -35,6 +35,7 @@ namespace MHplayTaquilla
         public string name { get; set; }
         public double? multiplier { get; set; }
         public string image_url { get; set; }
+        public bool has_image { get; set; }
     }
 
     public class LotteryProduct
