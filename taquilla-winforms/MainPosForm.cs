@@ -1159,7 +1159,7 @@ namespace MHplayTaquilla
                     return;
                 }
 
-                var uniqueTriples = new HashSet<string>();
+                var uniqueTerms = new HashSet<string>();
                 foreach (string rawTok in termTokens)
                 {
                     string term = rawTok.Trim();
@@ -1168,13 +1168,9 @@ namespace MHplayTaquilla
 
                     if (term.Length == 2 && char.IsDigit(term[0]) && char.IsDigit(term[1]))
                     {
-                        for (int d = 0; d <= 9; d++)
+                        if (uniqueTerms.Add(term))
                         {
-                            string triple = d.ToString() + term;
-                            if (uniqueTriples.Add(triple))
-                            {
-                                generatedTriples.Add(triple);
-                            }
+                            generatedTriples.Add(term);
                         }
                     }
                     else

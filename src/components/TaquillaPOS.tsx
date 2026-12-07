@@ -1080,12 +1080,9 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         if (!/^\d{2}$/.test(term)) {
           return {error: `Terminal inválido (${tok}). Usa terminales de 2 dígitos (ej: 25,35,98).`};
         }
-        for (let d = 0; d <= 9; d++) {
-          const triple = `${d}${term}`;
-          if (!unique.has(triple)) {
-            unique.add(triple);
-            list.push(triple);
-          }
+        if (!unique.has(term)) {
+          unique.add(term);
+          list.push(term);
         }
       }
       return {triples: list};
