@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   CopyPlus,
+  MessageCircle,
   Plus,
   Printer,
   RefreshCw,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import {api} from '../lib/api';
+import {shareTicketViaWhatsApp} from '../lib/mobileBridge';
 import {
   DEFAULT_EFFECTIVE_PERMISSIONS,
   EXTENDED_77_ANIMALITOS,
@@ -136,6 +138,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const [selling, setSelling] = useState(false);
   const [feedback, setFeedback] = useState<{type: 'error' | 'success'; text: string} | null>(null);
   const [lastSoldTicket, setLastSoldTicket] = useState<Ticket | null>(null);
+  const [mobilePane, setMobilePane] = useState<'loterias' | 'tablero' | 'ticket'>('loterias');
 
   // Unified Bottom Modal for RESULTADOS / ANULA / PAGAR / TRAER
   const [modalMode, setModalMode] = useState<QuickModalMode>(null);
@@ -1493,12 +1496,53 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+    <div className="grid grid-cols-1 gap-3 pb-20 lg:grid-cols-12 lg:pb-0">
+      {/* Mobile-only quick pane switcher */}
+      <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-[#1a1f33] p-1.5 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobilePane('loterias')}
+          className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors ${
+            mobilePane === 'loterias'
+              ? 'bg-indigo-600 text-white shadow'
+              : 'text-slate-300 hover:bg-white/[0.06]'
+          }`}
+        >
+          Loterías ({selectedDrawOptions.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('tablero')}
+          className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors ${
+            mobilePane === 'tablero'
+              ? 'bg-indigo-600 text-white shadow'
+              : 'text-slate-300 hover:bg-white/[0.06]'
+          }`}
+        >
+          {centerMode === 'triples' ? 'Triples F2-F11' : 'Tablero'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('ticket')}
+          className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors ${
+            mobilePane === 'ticket'
+              ? 'bg-emerald-600 text-white shadow'
+              : 'text-slate-300 hover:bg-white/[0.06]'
+          }`}
+        >
+          Ticket ({plays.length})
+        </button>
+      </div>
+
       {/* =====================================================================
           COLUMN 1: MODALIDADES DE TRIPLES (DINAMICO) O TABLERO DE ANIMALITOS
           ===================================================================== */}
       {centerMode === 'triples' ? (
-        <section className="flex flex-col justify-between rounded-xl border border-indigo-400/35 bg-[#161426] p-3 lg:col-span-4">
+        <section
+          className={`${
+            mobilePane === 'tablero' ? 'flex' : 'hidden'
+          } flex-col justify-between rounded-xl border border-indigo-400/35 bg-[#161426] p-3 lg:col-span-4 lg:flex`}
+        >
           <div className="space-y-2.5">
             {(
               [
@@ -1585,7 +1629,11 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           </div>
         </section>
       ) : (
-        <section className="flex flex-col rounded-xl border border-white/15 bg-[#111724] p-2 lg:col-span-4">
+        <section
+          className={`${
+            mobilePane === 'tablero' ? 'flex' : 'hidden'
+          } flex-col rounded-xl border border-white/15 bg-[#111724] p-2 lg:col-span-4 lg:flex`}
+        >
           <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#151c2e] px-2.5 py-1 text-[11px]">
             <span className="truncate font-bold text-slate-100">{boardModel.productName}</span>
             <span className="shrink-0 font-mono font-semibold text-emerald-300 tabular-nums">
@@ -1826,7 +1874,11 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       {/* =====================================================================
           COLUMN 2: CAPTURA RAPIDA + LISTA UNIFICADA DE SORTEOS + 4 BOTONES
           ===================================================================== */}
-      <section className="flex flex-col overflow-hidden rounded-xl border border-indigo-400/40 bg-[#1e2235] lg:col-span-4">
+      <section
+        className={`${
+          mobilePane === 'loterias' ? 'flex' : 'hidden'
+        } flex-col overflow-hidden rounded-xl border border-indigo-400/40 bg-[#1e2235] lg:col-span-4 lg:flex`}
+      >
         {/* Top Green Entry Strip (No. / Monto / +) */}
         <form
           onSubmit={handleQuickFormSubmit}
@@ -2252,7 +2304,11 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       {/* =====================================================================
           COLUMN 3: TICKET SLIP + GRADIENT TOTAL/JUGADAS BANNER + VENDER (F2)
           ===================================================================== */}
-      <section className="flex flex-col overflow-hidden rounded-xl border border-white/10 bg-[#181c2c] lg:col-span-4">
+      <section
+        className={`${
+          mobilePane === 'ticket' ? 'flex' : 'hidden'
+        } flex-col overflow-hidden rounded-xl border border-white/10 bg-[#181c2c] lg:col-span-4 lg:flex`}
+      >
         {/* Ticket Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pt-3 pb-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -2290,15 +2346,26 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
               {syncingPos ? '...' : 'Sincronizar'}
             </button>
             {lastSoldTicket && (
-              <button
-                type="button"
-                onClick={() => onPrintTicket(lastSoldTicket)}
-                title="Reimprimir último ticket (F8)"
-                className="inline-flex items-center gap-1 rounded border border-white/15 bg-white/[0.06] px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.12]"
-              >
-                <RotateCcw className="h-3 w-3" />
-                F8
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onPrintTicket(lastSoldTicket)}
+                  title="Reimprimir último ticket (F8)"
+                  className="inline-flex items-center gap-1 rounded border border-white/15 bg-white/[0.06] px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.12]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  F8
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void shareTicketViaWhatsApp(lastSoldTicket, printerSettings, 'whatsapp')}
+                  title="Enviar último ticket por WhatsApp"
+                  className="inline-flex items-center gap-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                >
+                  <MessageCircle className="h-3 w-3" />
+                  WA
+                </button>
+              </>
             )}
             {plays.length > 0 && (
               <button
@@ -2535,6 +2602,15 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                     <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                       <button
                         type="button"
+                        onClick={() => void shareTicketViaWhatsApp(foundTicket, printerSettings, 'whatsapp')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        WhatsApp
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => onPrintTicket(foundTicket)}
                         className="rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 font-semibold text-slate-200 hover:bg-white/[0.12]"
                       >
@@ -2583,6 +2659,57 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           </div>
         </div>
       )}
+      {/* Mobile Sticky Bottom Checkout Bar */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/15 bg-[#121726]/95 px-3 py-2 backdrop-blur-md lg:hidden">
+        {feedback && (
+          <div
+            className={`mb-1.5 truncate rounded px-2 py-1 text-[11px] font-medium ${
+              feedback.type === 'error'
+                ? 'bg-rose-500/20 text-rose-200'
+                : 'bg-emerald-500/20 text-emerald-200'
+            }`}
+          >
+            {feedback.text}
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setMobilePane('ticket')}
+            className="min-w-0 text-left"
+          >
+            <div className="text-[10px] font-semibold uppercase text-slate-400">
+              {plays.length} {plays.length === 1 ? 'jugada' : 'jugadas'}
+            </div>
+            <div className="font-mono text-sm font-extrabold text-white tabular-nums">
+              {formatMoney(totalAmount, currencyOverride)}
+            </div>
+          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {lastSoldTicket && (
+              <button
+                type="button"
+                onClick={() => void shareTicketViaWhatsApp(lastSoldTicket, printerSettings, 'whatsapp')}
+                title="Enviar último ticket por WhatsApp"
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-600/25 px-2.5 py-2 text-xs font-bold text-emerald-200"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                WA
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={plays.length === 0 || selling}
+              onClick={handleSellTicket}
+              className="btn-emerald inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              {selling ? 'Vendiendo...' : 'Vender Ticket'}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

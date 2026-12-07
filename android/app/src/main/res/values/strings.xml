@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MHplay Taquilla</string>
+    <string name="title_activity_main">MHplay Taquilla</string>
+    <string name="package_name">com.mhplay.taquilla</string>
+    <string name="custom_url_scheme">com.mhplay.taquilla</string>
+</resources>

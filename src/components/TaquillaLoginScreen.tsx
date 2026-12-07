@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {Building2, Lock, Store, User} from 'lucide-react';
 import {api, setAuthToken} from '../lib/api';
+import {getStationDeviceId, isCapacitorNative} from '../lib/mobileBridge';
 import type {HierarchyNode} from '../shared/animalitos';
 import {PWAInstallButton} from './InstallTaquillaModal';
 
@@ -23,11 +24,7 @@ export const TaquillaLoginScreen: React.FC<TaquillaLoginScreenProps> = ({
     setError(null);
     setLoading(true);
     try {
-      let deviceId = localStorage.getItem('mhplay_device_id');
-      if (!deviceId) {
-        deviceId = 'dev-' + Math.random().toString(36).substring(2) + '-' + Date.now();
-        localStorage.setItem('mhplay_device_id', deviceId);
-      }
+      const deviceId = await getStationDeviceId();
       const res = await api.login(username, password, 'taquilla', deviceId);
       setAuthToken(res.token);
       onAuthenticated(res.user);
@@ -51,16 +48,18 @@ export const TaquillaLoginScreen: React.FC<TaquillaLoginScreenProps> = ({
             MHplay Taquilla
           </span>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
-          <a
-            href="/"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] whitespace-nowrap"
-          >
-            <Building2 className="h-3.5 w-3.5 text-slate-300" />
-            Panel de Banca
-          </a>
-          <PWAInstallButton onOpenInstallGuide={onOpenInstallModal} />
-        </div>
+        {!isCapacitorNative() && (
+          <div className="flex items-center gap-2.5 shrink-0">
+            <a
+              href="/"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] whitespace-nowrap"
+            >
+              <Building2 className="h-3.5 w-3.5 text-slate-300" />
+              Panel de Banca
+            </a>
+            <PWAInstallButton onOpenInstallGuide={onOpenInstallModal} />
+          </div>
+        )}
       </header>
 
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-6 px-5 py-10">

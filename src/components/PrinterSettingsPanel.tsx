@@ -1,7 +1,17 @@
 import React, {useEffect, useState} from 'react';
-import {Check, Download, Printer, Usb} from 'lucide-react';
+import {Bluetooth, Check, Download, MessageCircle, Printer, RefreshCw, Usb} from 'lucide-react';
 import {api} from '../lib/api';
 import {downloadEscPosFile, isWebSerialSupported, printViaWebSerial} from '../lib/escpos';
+import {
+  type BluetoothPrinterDevice,
+  getPairedBluetoothPrinters,
+  getSavedBluetoothPrinter,
+  isAndroidNative,
+  printTicketViaBluetooth,
+  saveBluetoothPrinter,
+  shareTicketViaWhatsApp,
+  testBluetoothPrinter,
+} from '../lib/mobileBridge';
 import type {PrinterSettings, Ticket} from '../shared/animalitos';
 import {ThermalReceipt} from './ThermalReceipt';
 
@@ -32,6 +42,12 @@ export const PrinterSettingsPanel: React.FC<PrinterSettingsPanelProps> = ({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [usbStatus, setUsbStatus] = useState<string | null>(null);
+  const [btDevices, setBtDevices] = useState<BluetoothPrinterDevice[]>([]);
+  const [selectedBt, setSelectedBt] = useState<BluetoothPrinterDevice | null>(() =>
+    getSavedBluetoothPrinter()
+  );
+  const [btLoading, setBtLoading] = useState(false);
+  const [btStatus, setBtStatus] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
 
   useEffect(() => {
     setForm(settings);
@@ -162,6 +178,74 @@ export const PrinterSettingsPanel: React.FC<PrinterSettingsPanelProps> = ({
       setUsbStatus('Prueba enviada correctamente al puerto térmico ESC/POS.');
     } catch (err) {
       setUsbStatus(err instanceof Error ? err.message : 'No se pudo conectar con la impresora USB.');
+    }
+  };
+
+  const handleLoadBtPrinters = async () => {
+    setBtLoading(true);
+    setBtStatus(null);
+    try {
+      const devices = await getPairedBluetoothPrinters();
+      setBtDevices(devices);
+      if (devices.length === 0) {
+        setBtStatus({
+          type: 'err',
+          text: 'No se encontraron impresoras emparejadas. Empareja tu impresora primero en Ajustes > Bluetooth de Android.',
+        });
+      } else {
+        setBtStatus({
+          type: 'ok',
+          text: `${devices.length} dispositivo(s) Bluetooth encontrados. Elige tu impresora abajo.`,
+        });
+      }
+    } catch (err) {
+      setBtStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'No se pudieron consultar dispositivos Bluetooth.',
+      });
+    } finally {
+      setBtLoading(false);
+    }
+  };
+
+  const handleSelectBtPrinter = (address: string) => {
+    if (!address) {
+      setSelectedBt(null);
+      saveBluetoothPrinter(null);
+      return;
+    }
+    const found =
+      btDevices.find((d) => d.address === address) ||
+      (selectedBt?.address === address ? selectedBt : {name: address, address});
+    setSelectedBt(found);
+    saveBluetoothPrinter(found);
+    setBtStatus({
+      type: 'ok',
+      text: `Impresora guardada: ${found.name} (${found.address}).`,
+    });
+  };
+
+  const handleTestBtPrint = async () => {
+    if (!selectedBt?.address) {
+      setBtStatus({type: 'err', text: 'Selecciona una impresora Bluetooth primero.'});
+      return;
+    }
+    setBtLoading(true);
+    setBtStatus(null);
+    try {
+      await testBluetoothPrinter(selectedBt.address);
+      await printTicketViaBluetooth(sampleTicket, form, selectedBt.address);
+      setBtStatus({
+        type: 'ok',
+        text: `Ticket de prueba impreso correctamente en ${selectedBt.name}.`,
+      });
+    } catch (err) {
+      setBtStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'No se pudo imprimir por Bluetooth.',
+      });
+    } finally {
+      setBtLoading(false);
     }
   };
 
@@ -312,15 +396,93 @@ export const PrinterSettingsPanel: React.FC<PrinterSettingsPanelProps> = ({
 
           <button
             type="button"
-            onClick={() => downloadEscPosFile(sampleTicket, form)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-white/[0.1] whitespace-nowrap shrink-0"
+            onClick={() => void shareTicketViaWhatsApp(sampleTicket, form, 'whatsapp')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-600/20 px-3 py-2 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-600/35 whitespace-nowrap shrink-0"
           >
-            <Download className="h-3.5 w-3.5" />
-            Descargar .escpos
+            <MessageCircle className="h-3.5 w-3.5" />
+            Probar WhatsApp
           </button>
+
+          {!isAndroidNative() && (
+            <button
+              type="button"
+              onClick={() => downloadEscPosFile(sampleTicket, form)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-white/[0.1] whitespace-nowrap shrink-0"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Descargar .escpos
+            </button>
+          )}
         </div>
 
         {usbStatus && <p className="text-xs font-medium text-emerald-300">{usbStatus}</p>}
+
+        {isAndroidNative() && (
+          <div className="space-y-3 rounded-xl border border-indigo-400/25 bg-[#0b131b]/80 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bluetooth className="h-4 w-4 text-indigo-400" />
+                <div>
+                  <h3 className="text-xs font-bold text-white">
+                    Impresora Térmica Bluetooth (Android ESC/POS)
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Empareja la impresora en Ajustes de Android y selecciónala aquí.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={btLoading}
+                onClick={() => void handleLoadBtPrinters()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/30 bg-indigo-500/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/35 disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${btLoading ? 'animate-spin' : ''}`} />
+                Buscar emparejadas
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <select
+                value={selectedBt?.address || ''}
+                onChange={(e) => handleSelectBtPrinter(e.target.value)}
+                className="sm:col-span-2 rounded-lg border border-white/15 bg-[#121c27] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              >
+                <option value="">-- Ninguna impresora seleccionada --</option>
+                {selectedBt && !btDevices.some((d) => d.address === selectedBt.address) && (
+                  <option value={selectedBt.address}>
+                    {selectedBt.name} ({selectedBt.address})
+                  </option>
+                )}
+                {btDevices.map((d) => (
+                  <option key={d.address} value={d.address}>
+                    {d.name} ({d.address})
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                disabled={btLoading || !selectedBt?.address}
+                onClick={() => void handleTestBtPrint()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Probar Bluetooth
+              </button>
+            </div>
+
+            {btStatus && (
+              <p
+                className={`text-xs font-medium ${
+                  btStatus.type === 'ok' ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                {btStatus.text}
+              </p>
+            )}
+          </div>
+        )}
       </form>
 
       <div className="glass-surface rounded-xl border border-white/10 p-6 lg:col-span-5">

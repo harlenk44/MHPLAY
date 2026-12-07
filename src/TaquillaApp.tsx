@@ -1,9 +1,16 @@
 import {useCallback, useEffect, useState} from 'react';
+import {MessageCircle, Printer, Share2, X} from 'lucide-react';
 import {InstallTaquillaModal, OfflineIndicator} from './components/InstallTaquillaModal';
 import {TaquillaLoginScreen} from './components/TaquillaLoginScreen';
 import {TaquillaWorkspace} from './components/TaquillaWorkspace';
 import {ThermalReceipt} from './components/ThermalReceipt';
 import {api, setAuthToken} from './lib/api';
+import {
+  getSavedBluetoothPrinter,
+  isAndroidNative,
+  printTicketViaBluetooth,
+  shareTicketViaWhatsApp,
+} from './lib/mobileBridge';
 import {
   DEFAULT_EFFECTIVE_PERMISSIONS,
   type EffectivePermissions,
@@ -34,6 +41,9 @@ export default function TaquillaApp() {
   const [products, setProducts] = useState<LotteryProduct[]>([]);
   const [printerSettings, setPrinterSettings] = useState<PrinterSettings>(DEFAULT_PRINTER);
   const [ticketToPrint, setTicketToPrint] = useState<Ticket | null>(null);
+  const [mobileTicketModal, setMobileTicketModal] = useState<Ticket | null>(null);
+  const [btPrintBusy, setBtPrintBusy] = useState(false);
+  const [btPrintStatus, setBtPrintStatus] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
@@ -134,12 +144,52 @@ export default function TaquillaApp() {
     setWorkspaceError(null);
   };
 
-  const handlePrintTicket = useCallback((ticket: Ticket) => {
-    setTicketToPrint(ticket);
-    setTimeout(() => {
-      window.print();
-    }, 80);
-  }, []);
+  const runBluetoothPrint = useCallback(
+    async (ticket: Ticket) => {
+      setBtPrintBusy(true);
+      setBtPrintStatus(null);
+      try {
+        const saved = getSavedBluetoothPrinter();
+        await printTicketViaBluetooth(ticket, printerSettings);
+        setBtPrintStatus({
+          type: 'ok',
+          text: `Impreso en ${saved?.name || saved?.address || 'impresora Bluetooth'}.`,
+        });
+      } catch (err) {
+        setBtPrintStatus({
+          type: 'err',
+          text: err instanceof Error ? err.message : 'No se pudo imprimir por Bluetooth.',
+        });
+      } finally {
+        setBtPrintBusy(false);
+      }
+    },
+    [printerSettings]
+  );
+
+  const handlePrintTicket = useCallback(
+    (ticket: Ticket) => {
+      setTicketToPrint(ticket);
+      if (isAndroidNative()) {
+        setBtPrintStatus(null);
+        setMobileTicketModal(ticket);
+        const saved = getSavedBluetoothPrinter();
+        if (saved?.address) {
+          void runBluetoothPrint(ticket);
+        } else {
+          setBtPrintStatus({
+            type: 'err',
+            text: 'No hay impresora Bluetooth seleccionada. Puedes enviarlo por WhatsApp o configurar tu impresora en Herramientas.',
+          });
+        }
+        return;
+      }
+      setTimeout(() => {
+        window.print();
+      }, 80);
+    },
+    [runBluetoothPrint]
+  );
 
   const bumpRefresh = useCallback(async () => {
     setRefreshSignal((s) => s + 1);
@@ -201,6 +251,93 @@ export default function TaquillaApp() {
         products={products}
         isPrintMount
       />
+
+      {mobileTicketModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 backdrop-blur-xs sm:items-center"
+        >
+          <div className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#111827] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <div>
+                <h3 className="font-display text-sm font-bold text-white">
+                  Ticket {mobileTicketModal.serial}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  PIN: {mobileTicketModal.verification_code}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileTicketModal(null)}
+                className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {btPrintStatus && (
+              <div
+                className={`mx-4 mt-3 rounded-lg border px-3 py-2 text-xs font-medium ${
+                  btPrintStatus.type === 'ok'
+                    ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-200'
+                    : 'border-amber-500/30 bg-amber-500/15 text-amber-200'
+                }`}
+              >
+                {btPrintStatus.text}
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-4">
+              <ThermalReceipt
+                ticket={mobileTicketModal}
+                settings={printerSettings}
+                products={products}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 border-t border-white/10 bg-[#0d1320] p-3">
+              <button
+                type="button"
+                disabled={btPrintBusy}
+                onClick={() => void runBluetoothPrint(mobileTicketModal)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-600 px-3 py-2.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
+              >
+                <Printer className="h-4 w-4" />
+                {btPrintBusy ? 'Imprimiendo...' : 'Imprimir Bluetooth'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void shareTicketViaWhatsApp(mobileTicketModal, printerSettings, 'whatsapp')
+                }
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white hover:bg-emerald-500"
+              >
+                <MessageCircle className="h-4 w-4" />
+                WhatsApp
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void shareTicketViaWhatsApp(mobileTicketModal, printerSettings, 'system')
+                }
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.07] px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/[0.12]"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                Compartir...
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileTicketModal(null)}
+                className="rounded-lg border border-white/15 bg-white/[0.05] px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-white/[0.1]"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <InstallTaquillaModal
         open={installModalOpen}
