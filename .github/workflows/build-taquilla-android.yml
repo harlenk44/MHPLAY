@@ -44,6 +44,10 @@ jobs:
           npm run build:android
           npx cap sync android
 
+      - name: Aceptar licencias de Android SDK
+        run: |
+          yes | sdkmanager --licenses || true
+
       - name: Asignar version de APK
         run: |
           VER_CODE="${{ github.run_number }}"
