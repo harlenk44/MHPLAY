@@ -79,6 +79,7 @@ interface TaquillaPOSProps {
   printerSettings: PrinterSettings;
   onPrintTicket: (ticket: Ticket) => void;
   onTicketSold: () => Promise<void>;
+  onSyncCatalog?: () => Promise<void>;
   onOpenResultsTab?: () => void;
 }
 
@@ -116,6 +117,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   printerSettings,
   onPrintTicket,
   onTicketSold,
+  onSyncCatalog,
   onOpenResultsTab,
 }) => {
   const canSellDollars = permissions.act_vender_dolares !== false;
@@ -267,10 +269,12 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     };
   }, [currentUser.role, selectedBancaId]);
 
-  // Load draws & topes + silent auto-refresh of results every 60s
+  // Load draws once + silent visibility-aware auto-refresh every 3 min (today only)
   useEffect(() => {
     let cancelled = false;
+    let lastFetchedAt = 0;
     const syncDraws = () => {
+      lastFetchedAt = Date.now();
       api
         .getDraws({date: drawDate})
         .then((res) => {
@@ -279,10 +283,35 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         .catch(() => {});
     };
     syncDraws();
-    const timer = window.setInterval(syncDraws, 60_000);
+
+    const isToday = drawDate === getCaracasTodayISO();
+    if (!isToday) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const POLL_MS = 180_000;
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      syncDraws();
+    }, POLL_MS);
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        if (Date.now() - lastFetchedAt >= POLL_MS) {
+          syncDraws();
+        }
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
     };
   }, [drawDate]);
 
@@ -773,7 +802,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         canQueryBancaCatalog && selectedBancaId !== null
           ? api.getBancaProducts(selectedBancaId).catch(() => null)
           : Promise.resolve(null),
-        onTicketSold(),
+        onSyncCatalog ? onSyncCatalog() : onTicketSold(),
       ]);
       setTodayDraws(drawsRes.draws);
       setTopes(topesRes.topes);
@@ -798,7 +827,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     } finally {
       setSyncingPos(false);
     }
-  }, [syncingPos, drawDate, onTicketSold, currentUser.role, selectedBancaId]);
+  }, [syncingPos, drawDate, onSyncCatalog, onTicketSold, currentUser.role, selectedBancaId]);
 
   const resolveTokenLabel = useCallback(
     (prod: LotteryProduct, rawToken: string): {valid: boolean; number: string; name: string; error?: string} => {
@@ -1413,10 +1442,6 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         )}`,
       });
       await onTicketSold();
-      api
-        .getTopes()
-        .then((tRes) => setTopes(tRes.topes))
-        .catch(() => {});
       if (printerSettings.auto_print === 1) {
         onPrintTicket(res.ticket);
       }

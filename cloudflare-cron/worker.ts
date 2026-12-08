@@ -2,6 +2,7 @@ import type {ExtractedDrawItem} from '../src/shared/animalitos';
 import {
   DEFAULT_DUAL_SYNC_ENDPOINTS,
   fetchExternalDrawSource,
+  getCaracasCurrentTime,
   getCaracasTodayISO,
   reconcileExtractedDraws,
 } from '../src/shared/resultsParser';
@@ -54,6 +55,11 @@ export default {
       return;
     }
 
+    const caracasNow = getCaracasCurrentTime();
+    if (caracasNow >= '00:30' && caracasNow < '07:30') {
+      return;
+    }
+
     const loginRes = (await callSupabaseRpc(env, 'mhplay_login', null, {
       p_username: env.MHPLAY_MASTER_USERNAME,
       p_password: env.MHPLAY_MASTER_PASSWORD,
@@ -68,7 +74,7 @@ export default {
 
     try {
       const targetDate = getCaracasTodayISO();
-      const [provRes, prodRes] = await Promise.all([
+      const [provRes, prodRes, existingRes] = await Promise.all([
         callSupabaseRpc(env, 'mhplay_master_get_api_providers', masterToken) as Promise<{
           providers?: Array<{
             id: number;
@@ -79,13 +85,30 @@ export default {
             activo: boolean;
           }>;
         }>,
-        callSupabaseRpc(env, 'mhplay_get_products', masterToken) as Promise<{
+        callSupabaseRpc(env, 'mhplay_get_products_lite', masterToken).catch(() =>
+          callSupabaseRpc(env, 'mhplay_get_products', masterToken)
+        ) as Promise<{
           products?: Array<{
             id: number;
             code: string;
             active: number;
             auto_premiar_api?: boolean;
             draw_times?: string[];
+          }>;
+        }>,
+        callSupabaseRpc(env, 'mhplay_master_get_sorteo_results', masterToken, {
+          p_from: targetDate,
+          p_to: targetDate,
+          p_product_id: 0,
+        }).catch(() => ({results: []})) as Promise<{
+          results?: Array<{
+            product_code: string;
+            draw_date: string;
+            draw_time: string;
+            winning_number: string;
+            origen?: string;
+            conciliacion_estado?: string;
+            numero_secundario?: string | null;
           }>;
         }>,
       ]);
@@ -213,12 +236,30 @@ export default {
           .map((p) => [p.code.toUpperCase(), p])
       );
 
+      const existingMap = new Map(
+        (existingRes.results || []).map((r) => [
+          `${r.product_code.toUpperCase()}|${r.draw_date}|${r.draw_time}`,
+          r,
+        ])
+      );
+
+      let publishedOrUpdated = 0;
       for (const item of reconciled) {
         if (item.draw_date !== targetDate) continue;
+        if (item.draw_time > caracasNow) continue;
         const prod = autoProducts.get(item.product_code.toUpperCase());
         if (!prod) continue;
         if (prod.draw_times && prod.draw_times.length > 0 && !prod.draw_times.includes(item.draw_time)) {
           continue;
+        }
+        const existing = existingMap.get(`${prod.code.toUpperCase()}|${item.draw_date}|${item.draw_time}`);
+        if (existing) {
+          if (existing.origen === 'manual') continue;
+          const sameWinner = existing.winning_number === item.winning_number;
+          const sameConc =
+            (existing.conciliacion_estado || 'unico') === (item.conciliacion_estado ?? 'unico') &&
+            (existing.numero_secundario || null) === (item.numero_secundario || null);
+          if (sameWinner && sameConc) continue;
         }
         try {
           await callSupabaseRpc(env, 'mhplay_master_publish_or_edit_draw', masterToken, {
@@ -234,12 +275,13 @@ export default {
             p_fuente_secundaria: item.fuente_secundaria ?? null,
             p_numero_secundario: item.numero_secundario ?? null,
           });
+          publishedOrUpdated += 1;
         } catch (pubErr) {
           // Ignorar silenciosamente errores menores de sorteos ya premiados o en curso para no saturar subpeticiones
         }
       }
 
-      if (syncLogPromises.length > 0) {
+      if (syncLogPromises.length > 0 && publishedOrUpdated > 0) {
         await Promise.all(syncLogPromises);
       }
     } finally {

@@ -258,8 +258,11 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
 
   useEffect(() => {
     if (activeSection !== 'resultados') return;
+    if (resultDate !== getCaracasTodayISO()) return;
     let cancelled = false;
+    const POLL_MS = 180_000;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       api
         .getDraws({
           from: resultDate,
@@ -270,7 +273,7 @@ export const TicketsAndReportsPanel: React.FC<TicketsAndReportsPanelProps> = ({
           if (!cancelled) setDraws(res.draws || []);
         })
         .catch(() => {});
-    }, 60_000);
+    }, POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

@@ -26,6 +26,7 @@ interface TaquillaWorkspaceProps {
   refreshSignal: number;
   onPrinterSettingsChange: (next: PrinterSettings) => void;
   onBumpRefresh: () => Promise<void>;
+  onSyncCatalog?: () => Promise<void>;
   onPrintTicket: (ticket: Ticket) => void;
   onOpenInstallModal: () => void;
   onLogout: () => void;
@@ -40,6 +41,7 @@ export const TaquillaWorkspace: React.FC<TaquillaWorkspaceProps> = ({
   refreshSignal,
   onPrinterSettingsChange,
   onBumpRefresh,
+  onSyncCatalog,
   onPrintTicket,
   onOpenInstallModal,
   onLogout,
@@ -121,6 +123,7 @@ export const TaquillaWorkspace: React.FC<TaquillaWorkspaceProps> = ({
             printerSettings={printerSettings}
             onPrintTicket={onPrintTicket}
             onTicketSold={onBumpRefresh}
+            onSyncCatalog={onSyncCatalog}
             onOpenResultsTab={() => setActiveTab('resultados')}
           />
         )}

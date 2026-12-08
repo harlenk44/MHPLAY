@@ -575,11 +575,12 @@ export const MasterPremiacionApiModule: React.FC<MasterPremiacionApiModuleProps>
               <span>Frecuencia:</span>
               <select
                 value={syncStatus.intervalMin}
-                onChange={(e) => autoSyncController.setIntervalMin(Number(e.target.value) || 2)}
+                onChange={(e) => autoSyncController.setIntervalMin(Number(e.target.value) || 5)}
                 className="rounded-lg border border-white/15 bg-[#0b131b] px-2.5 py-1 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
               >
                 <option value={1}>Cada 1 min</option>
                 <option value={2}>Cada 2 min</option>
+                <option value={3}>Cada 3 min</option>
                 <option value={5}>Cada 5 min</option>
                 <option value={10}>Cada 10 min</option>
               </select>

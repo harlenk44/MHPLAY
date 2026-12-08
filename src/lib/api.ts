@@ -36,6 +36,7 @@ import {
   Ticket,
   TopeJugada,
 } from '../shared/animalitos';
+import {invalidateProductCache} from './productCache';
 import {getAuthToken, setAuthToken, supabase} from './supabase';
 
 export {getAuthToken, setAuthToken};
@@ -244,7 +245,7 @@ export const api = {
     }
   },
 
-  createProduct: (payload: {
+  createProduct: async (payload: {
     name: string;
     code: string;
     payout_multiplier: number;
@@ -260,8 +261,8 @@ export const api = {
     comision_base_pct?: number | null;
     cupo_base_max?: number | null;
     producto_referencia_id?: number | null;
-  }) =>
-    rpc<{product: LotteryProduct}>('mhplay_create_product', {
+  }) => {
+    const res = await rpc<{product: LotteryProduct}>('mhplay_create_product', {
       p_name: payload.name,
       p_code: payload.code,
       p_payout_multiplier: payload.payout_multiplier,
@@ -277,9 +278,12 @@ export const api = {
       p_comision_base_pct: payload.comision_base_pct ?? null,
       p_cupo_base_max: payload.cupo_base_max ?? null,
       p_producto_referencia_id: payload.producto_referencia_id ?? null,
-    }),
+    });
+    invalidateProductCache(res?.product?.id);
+    return res;
+  },
 
-  updateProduct: (
+  updateProduct: async (
     id: number,
     payload: Partial<{
       name: string;
@@ -295,8 +299,8 @@ export const api = {
       cupo_base_max: number | null;
       producto_referencia_id: number | null;
     }>
-  ) =>
-    rpc<{product: LotteryProduct}>('mhplay_update_product', {
+  ) => {
+    const res = await rpc<{product: LotteryProduct}>('mhplay_update_product', {
       p_id: id,
       p_name: payload.name ?? null,
       p_payout_multiplier: payload.payout_multiplier ?? null,
@@ -315,20 +319,26 @@ export const api = {
           : payload.producto_referencia_id === null
           ? 0
           : payload.producto_referencia_id,
-    }),
+    });
+    invalidateProductCache(id);
+    return res;
+  },
 
-  updateProductAnimals: (
+  updateProductAnimals: async (
     id: number,
     payload: {
       animals: AnimalitoEntry[];
       animal_set?: AnimalSet | null;
     }
-  ) =>
-    rpc<{product: LotteryProduct}>('mhplay_update_product_animals', {
+  ) => {
+    const res = await rpc<{product: LotteryProduct}>('mhplay_update_product_animals', {
       p_id: id,
       p_animals: payload.animals,
       p_animal_set: payload.animal_set ?? null,
-    }),
+    });
+    invalidateProductCache(id);
+    return res;
+  },
 
   getTopes: () => rpc<{topes: TopeJugada[]}>('mhplay_get_topes'),
 

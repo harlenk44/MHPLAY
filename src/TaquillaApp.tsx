@@ -5,6 +5,7 @@ import {TaquillaLoginScreen} from './components/TaquillaLoginScreen';
 import {TaquillaWorkspace} from './components/TaquillaWorkspace';
 import {ThermalReceipt} from './components/ThermalReceipt';
 import {api, setAuthToken} from './lib/api';
+import {hydrateProductsFromCache, setCachedProductAnimals} from './lib/productCache';
 import {
   getSavedBluetoothPrinter,
   isAndroidNative,
@@ -51,7 +52,7 @@ export default function TaquillaApp() {
     setWorkspaceError(null);
     const [hResult, pResult, prResult, permResult] = await Promise.allSettled([
       api.getHierarchy(),
-      api.getProducts().catch(() => api.getProductsLite()),
+      api.getProductsLite(),
       api.getPrinterSettings(),
       api.getMyPermissions(),
     ]);
@@ -78,7 +79,8 @@ export default function TaquillaApp() {
         : Array.isArray(pVal?.products)
         ? pVal.products
         : [];
-      const nextProducts = rawProducts.filter((prod) => prod.active === 1);
+      const activeOnly = rawProducts.filter((prod) => prod.active === 1);
+      const nextProducts = hydrateProductsFromCache(activeOnly);
       setProducts(nextProducts);
 
       const productsNeedingImages = nextProducts.filter((prod) =>
@@ -90,6 +92,7 @@ export default function TaquillaApp() {
             try {
               const res = await api.getProductAnimals(prod.id);
               if (res && Array.isArray(res.animals)) {
+                setCachedProductAnimals(prod.id, prod.code, res.animals);
                 setProducts((prev) =>
                   prev.map((item) =>
                     item.id === prod.id ? {...item, animals: res.animals} : item
@@ -200,6 +203,10 @@ export default function TaquillaApp() {
 
   const bumpRefresh = useCallback(async () => {
     setRefreshSignal((s) => s + 1);
+  }, []);
+
+  const syncWorkspaceData = useCallback(async () => {
+    setRefreshSignal((s) => s + 1);
     await loadWorkspaceData();
   }, [loadWorkspaceData]);
 
@@ -247,6 +254,7 @@ export default function TaquillaApp() {
           refreshSignal={refreshSignal}
           onPrinterSettingsChange={setPrinterSettings}
           onBumpRefresh={bumpRefresh}
+          onSyncCatalog={syncWorkspaceData}
           onPrintTicket={handlePrintTicket}
           onOpenInstallModal={() => setInstallModalOpen(true)}
           onLogout={handleLogout}

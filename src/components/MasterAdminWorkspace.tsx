@@ -103,10 +103,10 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
   });
   const [autoSyncIntervalMin, setAutoSyncIntervalMin] = useState<number>(() => {
     try {
-      const saved = Number(window.localStorage.getItem('mhplay_master_autosync_interval_min') || '1');
-      return [1, 2, 5, 10].includes(saved) ? saved : 1;
+      const saved = Number(window.localStorage.getItem('mhplay_master_autosync_interval_min') || '5');
+      return [1, 2, 3, 5, 10].includes(saved) ? saved : 5;
     } catch {
-      return 1;
+      return 5;
     }
   });
   const [syncTargetDate, setSyncTargetDate] = useState<string>(getCaracasTodayISO());
@@ -127,7 +127,7 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
   }, []);
 
   const updateAutoSyncIntervalMin = useCallback((mins: number) => {
-    const clean = [1, 2, 5, 10].includes(mins) ? mins : 1;
+    const clean = [1, 2, 3, 5, 10].includes(mins) ? mins : 5;
     setAutoSyncIntervalMin(clean);
     try {
       window.localStorage.setItem('mhplay_master_autosync_interval_min', String(clean));
@@ -291,12 +291,20 @@ export const MasterAdminWorkspace: React.FC<MasterAdminWorkspaceProps> = ({
 
   useEffect(() => {
     if (!autoSyncEnabled || products.length === 0) return;
-    const initialTimer = window.setTimeout(() => {
+    const isOvernightQuietWindow = (): boolean => {
+      const hhmm = getCaracasCurrentTime();
+      return hhmm >= '00:30' && hhmm < '07:30';
+    };
+    const runIfActive = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (isOvernightQuietWindow()) return;
       runCrossSyncNow().catch(() => {});
-    }, 5000);
-    const intervalTimer = window.setInterval(() => {
-      runCrossSyncNow().catch(() => {});
-    }, Math.max(1, autoSyncIntervalMin) * 60_000);
+    };
+    const initialTimer = window.setTimeout(runIfActive, 5000);
+    const intervalTimer = window.setInterval(
+      runIfActive,
+      Math.max(1, autoSyncIntervalMin) * 60_000
+    );
     return () => {
       window.clearTimeout(initialTimer);
       window.clearInterval(intervalTimer);
