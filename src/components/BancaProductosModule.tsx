@@ -55,8 +55,10 @@ export const BancaProductosModule: React.FC<BancaProductosModuleProps> = ({
       const res = await api.getBancaProducts(bancaId ?? undefined);
       setSummaries(res.summaries || []);
       setProducts(res.products || []);
-      if (res.banca_id !== null) {
+      if (typeof res?.banca_id === 'number' && Number.isFinite(res.banca_id)) {
         setSelectedBancaId(res.banca_id);
+      } else if (res?.banca_id === null) {
+        setSelectedBancaId(null);
       }
       const nextEnabled = new Set<number>(
         (res.products || []).filter((p) => p.enabled).map((p) => p.product_id)
@@ -457,7 +459,7 @@ export const BancaProductosModule: React.FC<BancaProductosModuleProps> = ({
             <button
               type="button"
               onClick={handleSave}
-              disabled={loading || saving || selectedBancaId === null}
+              disabled={loading || saving || selectedBancaId == null || summaries.length === 0}
               className="btn-emerald inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />

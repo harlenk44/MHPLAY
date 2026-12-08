@@ -1,10 +1,14 @@
-import type {
-  AnimalSet,
-  AnimalitoEntry,
-  ApiProvider,
-  ApiProviderType,
-  BancaProductsResponse,
-  ConciliacionEstado,
+import {
+  getProductGameTypeCode,
+  getProductGameTypeLabel,
+  type AnimalSet,
+  type AnimalitoEntry,
+  type ApiProvider,
+  type ApiProviderType,
+  type BancaProductItem,
+  type BancaProductSummary,
+  type BancaProductsResponse,
+  type ConciliacionEstado,
   CorporateBulkResponse,
   CorporateConfigRowPayload,
   CuposStatusResponse,
@@ -775,36 +779,293 @@ export const api = {
       }
     ),
 
-  getBancaProducts: (bancaId?: number) =>
-    rpc<BancaProductsResponse>('mhplay_get_banca_products', {
+  getBancaProducts: async (bancaId?: number): Promise<BancaProductsResponse> => {
+    const raw = await rpc<unknown>('mhplay_get_banca_products', {
       p_banca_id: bancaId ?? null,
-    }),
+    });
 
-  setBancaProduct: (payload: {
+    if (
+      raw &&
+      !Array.isArray(raw) &&
+      typeof raw === 'object' &&
+      Array.isArray((raw as BancaProductsResponse).summaries) &&
+      Array.isArray((raw as BancaProductsResponse).products)
+    ) {
+      return raw as BancaProductsResponse;
+    }
+
+    // Fallback cuando Supabase aún tiene la firma antigua RETURNS TABLE (array) o []
+    type LegacyBancaProductRow = {
+      product_id: number;
+      code?: string;
+      name?: string;
+      active?: boolean;
+      habilitado?: boolean;
+      superbanca_habilitado?: boolean;
+    };
+
+    const [hierarchyRes, catalogRes, bpRes, spRes] = await Promise.all([
+      rpc<{nodes: HierarchyNode[]}>('mhplay_get_hierarchy'),
+      rpc<{products: LotteryProduct[]}>('mhplay_get_products_lite').catch(() =>
+        rpc<{products: LotteryProduct[]}>('mhplay_get_products')
+      ),
+      supabase
+        .from('banca_productos')
+        .select('banca_id, producto_id, habilitado, updated_at'),
+      supabase
+        .from('superbanca_productos')
+        .select('superbanca_id, producto_id, habilitado'),
+    ]);
+
+    const nodes = Array.isArray(hierarchyRes?.nodes) ? hierarchyRes.nodes : [];
+    const nodeById = new Map<number, HierarchyNode>(nodes.map((n) => [n.id, n]));
+    const findSuperbanca = (node: HierarchyNode): HierarchyNode | null => {
+      let cursor: HierarchyNode | undefined = node;
+      const visited = new Set<number>();
+      while (cursor && !visited.has(cursor.id)) {
+        visited.add(cursor.id);
+        if (cursor.role === 'superbanca') return cursor;
+        cursor = cursor.parent_id ? nodeById.get(cursor.parent_id) : undefined;
+      }
+      return null;
+    };
+
+    const bancas = nodes
+      .filter((n) => n.role === 'banca')
+      .sort((a, b) => a.id - b.id);
+
+    if (bancas.length === 0) {
+      return {banca_id: null, summaries: [], products: []};
+    }
+
+    const targetBancaId =
+      bancaId != null && bancas.some((b) => b.id === bancaId)
+        ? bancaId
+        : bancas[0].id;
+
+    let legacyRows: LegacyBancaProductRow[] = Array.isArray(raw)
+      ? (raw as LegacyBancaProductRow[])
+      : [];
+    if (legacyRows.length === 0 && targetBancaId != null) {
+      const retryRaw = await rpc<unknown>('mhplay_get_banca_products', {
+        p_banca_id: targetBancaId,
+      }).catch(() => []);
+      if (Array.isArray(retryRaw)) {
+        legacyRows = retryRaw as LegacyBancaProductRow[];
+      }
+    }
+
+    const legacyByProdId = new Map<number, LegacyBancaProductRow>(
+      legacyRows
+        .filter((r) => typeof r?.product_id === 'number')
+        .map((r) => [r.product_id, r])
+    );
+
+    const catalogById = new Map<number, LotteryProduct>();
+    for (const p of Array.isArray(catalogRes?.products) ? catalogRes.products : []) {
+      catalogById.set(p.id, p);
+    }
+
+    const bpMap = new Map<string, {habilitado: boolean; updated_at: string | null}>();
+    if (!bpRes.error && Array.isArray(bpRes.data)) {
+      for (const row of bpRes.data as Array<{
+        banca_id: number;
+        producto_id: number;
+        habilitado: boolean;
+        updated_at?: string | null;
+      }>) {
+        bpMap.set(`${row.banca_id}:${row.producto_id}`, {
+          habilitado: row.habilitado !== false,
+          updated_at: row.updated_at ?? null,
+        });
+      }
+    }
+
+    const spMap = new Map<string, boolean>();
+    if (!spRes.error && Array.isArray(spRes.data)) {
+      for (const row of spRes.data as Array<{
+        superbanca_id: number;
+        producto_id: number;
+        habilitado: boolean;
+      }>) {
+        spMap.set(`${row.superbanca_id}:${row.producto_id}`, row.habilitado !== false);
+      }
+    }
+
+    // Unir catálogo completo (incluye productos deshabilitados si el usuario es Banca)
+    const allIds = new Set<number>([
+      ...catalogById.keys(),
+      ...legacyByProdId.keys(),
+    ]);
+
+    const activeBaseProducts = Array.from(allIds)
+      .map((id) => {
+        const cat = catalogById.get(id);
+        const leg = legacyByProdId.get(id);
+        const isActive = cat ? cat.active === 1 : leg?.active !== false;
+        return {id, cat, leg, isActive};
+      })
+      .filter((entry) => entry.isActive)
+      .sort((a, b) => {
+        const da = a.cat?.is_default ?? 0;
+        const db = b.cat?.is_default ?? 0;
+        if (da !== db) return db - da;
+        return a.id - b.id;
+      });
+
+    const isSuperbancaAllowed = (sbId: number | null, prodId: number, useLegacy: boolean): boolean => {
+      if (useLegacy && legacyByProdId.has(prodId)) {
+        const leg = legacyByProdId.get(prodId)!;
+        if (leg.superbanca_habilitado === false) return false;
+      }
+      if (sbId !== null) {
+        const spVal = spMap.get(`${sbId}:${prodId}`);
+        if (spVal === false) return false;
+      }
+      return true;
+    };
+
+    const summaries: BancaProductSummary[] = bancas.map((b) => {
+      const sb = findSuperbanca(b);
+      const sbId = sb?.id ?? null;
+      const available = activeBaseProducts.filter((entry) =>
+        isSuperbancaAllowed(sbId, entry.id, b.id === targetBancaId)
+      );
+      const enabledCount = available.filter((entry) => {
+        const bpRow = bpMap.get(`${b.id}:${entry.id}`);
+        if (bpRow !== undefined) return bpRow.habilitado;
+        if (b.id === targetBancaId && entry.leg?.habilitado !== undefined) {
+          return entry.leg.habilitado !== false;
+        }
+        return true;
+      }).length;
+
+      return {
+        banca_id: b.id,
+        superbanca_id: sbId,
+        superbanca_name: sb?.name ?? null,
+        code: b.code,
+        name: b.name,
+        active: b.active === 1,
+        total_products: available.length,
+        enabled_products: enabledCount,
+      };
+    });
+
+    const targetNode = nodeById.get(targetBancaId);
+    const targetSbId = targetNode ? findSuperbanca(targetNode)?.id ?? null : null;
+
+    const products: BancaProductItem[] = activeBaseProducts
+      .filter((entry) => isSuperbancaAllowed(targetSbId, entry.id, true))
+      .map((entry) => {
+        const {id, cat, leg} = entry;
+        const bpRow = bpMap.get(`${targetBancaId}:${id}`);
+        const enabled =
+          bpRow !== undefined
+            ? bpRow.habilitado
+            : leg?.habilitado !== undefined
+            ? leg.habilitado !== false
+            : true;
+
+        return {
+          product_id: id,
+          code: cat?.code ?? leg?.code ?? `P${id}`,
+          name: cat?.name ?? leg?.name ?? `Producto #${id}`,
+          payout_multiplier: cat?.payout_multiplier ?? 30,
+          global_active: true,
+          superbanca_enabled: true,
+          game_type_code: cat ? getProductGameTypeCode(cat) : 'ANIMALITOS',
+          game_type_name: cat ? getProductGameTypeLabel(cat) : 'Animalitos',
+          draw_times_count: Array.isArray(cat?.draw_times) ? cat.draw_times.length : 0,
+          enabled,
+          updated_at: bpRow?.updated_at ?? null,
+        };
+      });
+
+    return {
+      banca_id: targetBancaId,
+      summaries,
+      products,
+    };
+  },
+
+  setBancaProduct: async (payload: {
     banca_id: number;
     producto_id: number;
     habilitado: boolean;
-  }) =>
-    rpc<{ok: boolean; banca_id: number; producto_id: number; habilitado: boolean}>(
-      'mhplay_set_banca_product',
-      {
-        p_banca_id: payload.banca_id,
-        p_producto_id: payload.producto_id,
-        p_habilitado: payload.habilitado,
-      }
-    ),
+  }) => {
+    const raw = await rpc<Record<string, unknown>>('mhplay_set_banca_product', {
+      p_banca_id: payload.banca_id,
+      p_producto_id: payload.producto_id,
+      p_habilitado: payload.habilitado,
+    });
+    if (raw && raw.ok === true && typeof raw.banca_id === 'number') {
+      return raw as {ok: boolean; banca_id: number; producto_id: number; habilitado: boolean};
+    }
 
-  setBancaProductsBulk: (payload: {
+    const {error} = await supabase.from('banca_productos').upsert(
+      {
+        banca_id: payload.banca_id,
+        producto_id: payload.producto_id,
+        habilitado: payload.habilitado,
+        updated_at: new Date().toISOString(),
+      },
+      {onConflict: 'banca_id,producto_id'}
+    );
+    if (error) {
+      throw new Error(
+        error.message ||
+          'No se pudo guardar el producto en la Banca. Ejecuta la migración 027 en Supabase.'
+      );
+    }
+    return {
+      ok: true,
+      banca_id: payload.banca_id,
+      producto_id: payload.producto_id,
+      habilitado: payload.habilitado,
+    };
+  },
+
+  setBancaProductsBulk: async (payload: {
     banca_id: number;
     enabled_product_ids: number[];
-  }) =>
-    rpc<{ok: boolean; banca_id: number; enabled_count: number}>(
-      'mhplay_set_banca_products_bulk',
-      {
-        p_banca_id: payload.banca_id,
-        p_enabled_product_ids: payload.enabled_product_ids,
+  }) => {
+    const raw = await rpc<Record<string, unknown>>('mhplay_set_banca_products_bulk', {
+      p_banca_id: payload.banca_id,
+      p_enabled_product_ids: payload.enabled_product_ids,
+    });
+    if (raw && raw.ok === true && typeof raw.enabled_count === 'number') {
+      return raw as {ok: boolean; banca_id: number; enabled_count: number};
+    }
+
+    const current = await api.getBancaProducts(payload.banca_id);
+    const enabledSet = new Set(payload.enabled_product_ids);
+    const nowIso = new Date().toISOString();
+    const rows = current.products.map((p) => ({
+      banca_id: payload.banca_id,
+      producto_id: p.product_id,
+      habilitado: enabledSet.has(p.product_id) && p.global_active && p.superbanca_enabled,
+      updated_at: nowIso,
+    }));
+
+    if (rows.length > 0) {
+      const {error} = await supabase
+        .from('banca_productos')
+        .upsert(rows, {onConflict: 'banca_id,producto_id'});
+      if (error) {
+        throw new Error(
+          error.message ||
+            'No se pudieron guardar los productos de la Banca. Ejecuta la migración 027 en Supabase.'
+        );
       }
-    ),
+    }
+
+    return {
+      ok: true,
+      banca_id: payload.banca_id,
+      enabled_count: rows.filter((r) => r.habilitado).length,
+    };
+  },
 
   // ---- Módulo Máster 3: Superbanca Maestra (Solo Ventas) ----
   masterGetMaestras: () =>

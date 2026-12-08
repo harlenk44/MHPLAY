@@ -248,12 +248,16 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       .getBancaProducts(selectedBancaId)
       .then((res) => {
         if (cancelled) return;
-        const allowed = new Set(
-          res.products
-            .filter((bp) => bp.global_active && bp.superbanca_enabled && bp.enabled)
-            .map((bp) => bp.product_id)
-        );
-        setBancaAllowedIds(allowed);
+        if (res && res.banca_id !== null && Array.isArray(res.products)) {
+          const allowed = new Set(
+            res.products
+              .filter((bp) => bp.global_active && bp.superbanca_enabled && bp.enabled)
+              .map((bp) => bp.product_id)
+          );
+          setBancaAllowedIds(allowed);
+        } else {
+          setBancaAllowedIds(null);
+        }
       })
       .catch(() => {
         if (!cancelled) setBancaAllowedIds(null);
@@ -773,7 +777,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       ]);
       setTodayDraws(drawsRes.draws);
       setTopes(topesRes.topes);
-      if (bancaCatalogRes) {
+      if (bancaCatalogRes && bancaCatalogRes.banca_id !== null && Array.isArray(bancaCatalogRes.products)) {
         setBancaAllowedIds(
           new Set(
             bancaCatalogRes.products
