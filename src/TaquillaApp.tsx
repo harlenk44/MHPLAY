@@ -170,6 +170,7 @@ export default function TaquillaApp() {
   const handlePrintTicket = useCallback(
     (ticket: Ticket) => {
       setTicketToPrint(ticket);
+      const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
       if (isAndroidNative()) {
         setBtPrintStatus(null);
         setMobileTicketModal(ticket);
@@ -179,9 +180,14 @@ export default function TaquillaApp() {
         } else {
           setBtPrintStatus({
             type: 'err',
-            text: 'No hay impresora Bluetooth seleccionada. Puedes enviarlo por WhatsApp o configurar tu impresora en Herramientas.',
+            text: 'No hay impresora Bluetooth seleccionada. Puedes enviarlo por WhatsApp o configurar tu impresora en Ajustes.',
           });
         }
+        return;
+      }
+      if (isMobileViewport) {
+        setBtPrintStatus(null);
+        setMobileTicketModal(ticket);
         return;
       }
       setTimeout(() => {
@@ -301,11 +307,22 @@ export default function TaquillaApp() {
               <button
                 type="button"
                 disabled={btPrintBusy}
-                onClick={() => void runBluetoothPrint(mobileTicketModal)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-600 px-3 py-2.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
+                onClick={() => {
+                  if (isAndroidNative()) {
+                    void runBluetoothPrint(mobileTicketModal);
+                  } else {
+                    setTicketToPrint(mobileTicketModal);
+                    setTimeout(() => window.print(), 80);
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-600 px-3 py-2.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
               >
                 <Printer className="h-4 w-4" />
-                {btPrintBusy ? 'Imprimiendo...' : 'Imprimir Bluetooth'}
+                {isAndroidNative()
+                  ? btPrintBusy
+                    ? 'Imprimiendo...'
+                    : 'Imprimir Bluetooth'
+                  : 'Imprimir / PDF'}
               </button>
               <button
                 type="button"

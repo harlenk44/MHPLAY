@@ -37,27 +37,30 @@ export const TaquillaLoginScreen: React.FC<TaquillaLoginScreenProps> = ({
 
   return (
     <div className="flex min-h-screen flex-col text-slate-100">
-      <header className="flex items-center justify-between border-b border-white/10 bg-[#0d171d]/80 px-6 py-4 backdrop-blur-md">
-        <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
+      <header className="flex items-center justify-between gap-4 border-b border-white/10 bg-[#0d171d]/80 px-4 py-3 backdrop-blur-md sm:px-6 sm:py-4">
+        <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
           <img
             src="/assets/aistudio/image_ddb9b366.png"
             alt="MHplay"
-            className="h-9 w-9 rounded-lg object-cover"
+            className="h-8 w-8 rounded-lg object-cover sm:h-9 sm:w-9"
           />
-          <span className="font-display text-base font-extrabold tracking-tight text-white">
+          <span className="font-display text-sm font-extrabold tracking-tight text-white sm:text-base">
             MHplay Taquilla
           </span>
         </div>
         {!isCapacitorNative() && (
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <a
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] whitespace-nowrap"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0"
             >
               <Building2 className="h-3.5 w-3.5 text-slate-300" />
-              Panel de Banca
+              <span className="hidden sm:inline">Panel de Banca</span>
+              <span className="sm:hidden">Banca</span>
             </a>
-            <PWAInstallButton onOpenInstallGuide={onOpenInstallModal} />
+            <div className="hidden md:block">
+              <PWAInstallButton onOpenInstallGuide={onOpenInstallModal} />
+            </div>
           </div>
         )}
       </header>

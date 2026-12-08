@@ -138,7 +138,26 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const [selling, setSelling] = useState(false);
   const [feedback, setFeedback] = useState<{type: 'error' | 'success'; text: string} | null>(null);
   const [lastSoldTicket, setLastSoldTicket] = useState<Ticket | null>(null);
-  const [mobilePane, setMobilePane] = useState<'loterias' | 'tablero' | 'ticket'>('loterias');
+  const [mobileDrawsSheetOpen, setMobileDrawsSheetOpen] = useState(false);
+  const [mobileTicketSheetOpen, setMobileTicketSheetOpen] = useState(false);
+  const [showMobileKeypad, setShowMobileKeypad] = useState(false);
+
+  const quickAmountOptions = useMemo(
+    () => (currencyOverride === '$' ? [1, 2, 5, 10, 20] : [10, 20, 50, 100, 200]),
+    [currencyOverride]
+  );
+
+  const handleMobileKeypadInput = (token: string) => {
+    if (token === 'CLEAR') {
+      setAnimalInput('');
+      return;
+    }
+    if (token === 'BACK') {
+      setAnimalInput((prev) => prev.slice(0, -1));
+      return;
+    }
+    setAnimalInput((prev) => `${prev}${token}`);
+  };
 
   // Unified Bottom Modal for RESULTADOS / ANULA / PAGAR / TRAER
   const [modalMode, setModalMode] = useState<QuickModalMode>(null);
@@ -1493,53 +1512,666 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-3 pb-20 lg:grid-cols-12 lg:pb-0">
-      {/* Mobile-only quick pane switcher */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-[#1a1f33] p-1.5 lg:hidden">
-        <button
-          type="button"
-          onClick={() => setMobilePane('loterias')}
-          className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors ${
-            mobilePane === 'loterias'
-              ? 'bg-indigo-600 text-white shadow'
-              : 'text-slate-300 hover:bg-white/[0.06]'
-          }`}
-        >
-          Loterías ({selectedDrawOptions.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobilePane('tablero')}
-          className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors ${
-            mobilePane === 'tablero'
-              ? 'bg-indigo-600 text-white shadow'
-              : 'text-slate-300 hover:bg-white/[0.06]'
-          }`}
-        >
-          {centerMode === 'triples' ? 'Triples F2-F11' : 'Tablero'}
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobilePane('ticket')}
-          className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors ${
-            mobilePane === 'ticket'
-              ? 'bg-emerald-600 text-white shadow'
-              : 'text-slate-300 hover:bg-white/[0.06]'
-          }`}
-        >
-          Ticket ({plays.length})
-        </button>
+    <>
+      {/* =====================================================================
+          MOBILE THUMB-FIRST SINGLE-SCREEN POS (< 1024px)
+          ===================================================================== */}
+      <div className="flex flex-col gap-2.5 lg:hidden">
+        {/* 1. Mode Switcher + Currency + Sync */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-1 items-center gap-1 overflow-x-auto rounded-xl border border-white/10 bg-[#1a1f33] p-1">
+            {(
+              [
+                {id: 'animalitos', label: 'Animalitos'},
+                {id: 'triples', label: 'Triples'},
+                {id: 'tripleta', label: 'Tripleta'},
+                ...(otherModeProducts.length > 0
+                  ? [{id: 'otros' as CenterMode, label: 'Otros'}]
+                  : []),
+              ] as {id: CenterMode; label: string}[]
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  switchCenterMode(m.id);
+                  if (m.id === 'triples') setShowMobileKeypad(true);
+                }}
+                className={`min-h-[38px] flex-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                  centerMode === m.id
+                    ? m.id === 'tripleta'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-indigo-600 text-white'
+                    : 'text-slate-300 hover:bg-white/[0.06]'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {canSellDollars && (
+              <button
+                type="button"
+                onClick={() => setCurrencyOverride((c) => (c === 'Bs.' ? '$' : 'Bs.'))}
+                className="min-h-[42px] rounded-xl border border-white/15 bg-[#1a1f33] px-3 text-xs font-extrabold text-emerald-300 whitespace-nowrap"
+              >
+                {currencyOverride === '$' ? '$ USD' : 'Bs.'}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={syncingPos}
+              onClick={handleSyncPos}
+              aria-label="Sincronizar sorteos y cupos"
+              className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-cyan-400/30 bg-cyan-500/10 text-cyan-200 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${syncingPos ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Agency selector for non-agencia roles */}
+        {currentUser.role !== 'agencia' && (
+          <select
+            value={selectedAgencyId}
+            onChange={(e) => setSelectedAgencyId(Number(e.target.value))}
+            className="min-h-[42px] w-full rounded-xl border border-white/15 bg-[#1a1f33] px-3 text-xs font-semibold text-white"
+          >
+            {agencies.map((ag) => (
+              <option key={ag.id} value={ag.id}>
+                Taquilla: {ag.name}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {/* 2. Compact Active Draws Bar + 1-Tap Horizontal Draw Chips */}
+        <div className="rounded-xl border border-white/10 bg-[#1a1f33] p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-slate-400">
+                Sorteos seleccionados · {selectedDrawOptions.length} activos
+              </div>
+              <div className="truncate text-xs font-bold text-white">
+                {selectedDrawOptions.length === 0
+                  ? 'Toca un sorteo para comenzar'
+                  : selectedDrawOptions.length === 1
+                  ? `${selectedDrawOptions[0].product.name} · ${formatDrawTime12h(
+                      selectedDrawOptions[0].draw_time
+                    )}`
+                  : `${selectedDrawOptions[0].product.name} ${formatDrawTime12h(
+                      selectedDrawOptions[0].draw_time
+                    )} +${selectedDrawOptions.length - 1} más`}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileDrawsSheetOpen(true)}
+              className="min-h-[40px] shrink-0 rounded-lg border border-indigo-400/40 bg-indigo-500/20 px-3 py-1.5 text-xs font-bold text-indigo-100 whitespace-nowrap"
+            >
+              Elegir loterías
+            </button>
+          </div>
+
+          {openDrawOptions.length > 0 && (
+            <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {openDrawOptions.slice(0, 16).map((opt) => {
+                const active = selectedDrawKeys.includes(opt.key);
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => toggleDrawKey(opt.key)}
+                    className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                        : 'border-white/10 bg-[#121624] text-slate-300'
+                    }`}
+                  >
+                    {opt.product.code} {formatDrawTime12h(opt.draw_time)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 3. Fast Entry + Quick Amount Chips + Optional Built-In Keypad */}
+        <div className="rounded-xl border border-white/10 bg-[#1b2034] p-2.5 space-y-2">
+          <form onSubmit={handleQuickFormSubmit} className="flex items-center gap-2">
+            <div className="flex-1">
+              <input
+                type="text"
+                inputMode={centerMode === 'animalitos' ? 'numeric' : 'text'}
+                value={animalInput}
+                onChange={(e) => setAnimalInput(e.target.value)}
+                placeholder={
+                  isComboModeActive
+                    ? 'Ej: 05 12 24'
+                    : centerMode === 'triples'
+                    ? 'Triple (ej. 123)'
+                    : 'No. (0, 05, 12)'
+                }
+                className="min-h-[44px] w-full rounded-lg border border-white/15 bg-[#111524] px-3 font-mono text-base font-bold text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+            <div className="relative w-28 shrink-0">
+              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                {currencyOverride}
+              </span>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="1"
+                min="1"
+                value={amountInput}
+                onChange={(e) => setAmountInput(e.target.value)}
+                aria-label="Monto de apuesta"
+                className="min-h-[44px] w-full rounded-lg border border-white/15 bg-[#111524] py-2 pl-9 pr-2 font-mono text-base font-bold text-white tabular-nums focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              aria-label="Agregar jugada"
+              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg bg-emerald-500 text-white shadow hover:bg-emerald-400"
+            >
+              <Plus className="h-5 w-5" />
+            </button>
+          </form>
+
+          {/* Quick Amount Presets + Keypad Toggle */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-1 items-center gap-1.5 overflow-x-auto">
+              {quickAmountOptions.map((preset) => {
+                const isSelected = Number(amountInput) === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setAmountInput(String(preset))}
+                    className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-extrabold tabular-nums transition-colors ${
+                      isSelected
+                        ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                        : 'border-white/10 bg-[#121624] text-slate-300'
+                    }`}
+                  >
+                    {currencyOverride}
+                    {preset}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowMobileKeypad((v) => !v)}
+              className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 text-[11px] font-bold whitespace-nowrap ${
+                showMobileKeypad
+                  ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
+                  : 'border-white/10 bg-[#121624] text-slate-300'
+              }`}
+            >
+              {showMobileKeypad ? 'Ocultar teclado' : 'Teclado'}
+            </button>
+          </div>
+
+          {showMobileKeypad && (
+            <div className="grid grid-cols-4 gap-1.5 pt-1">
+              {['1', '2', '3', 'BACK', '4', '5', '6', ' ', '7', '8', '9', '-', 'CLEAR', '0', '00', 'ADD'].map(
+                (key) => {
+                  if (key === 'ADD') {
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() =>
+                          handleQuickFormSubmit({preventDefault: () => {}} as React.FormEvent)
+                        }
+                        className="min-h-[44px] rounded-lg bg-emerald-600 text-xs font-extrabold text-white active:scale-[0.98]"
+                      >
+                        Agregar
+                      </button>
+                    );
+                  }
+                  const label =
+                    key === 'BACK'
+                      ? '⌫'
+                      : key === 'CLEAR'
+                      ? 'Limpiar'
+                      : key === ' '
+                      ? 'Espacio'
+                      : key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => handleMobileKeypadInput(key)}
+                      className="min-h-[44px] rounded-lg border border-white/10 bg-[#121624] font-mono text-sm font-bold text-white active:bg-white/15"
+                    >
+                      {label}
+                    </button>
+                  );
+                }
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Inline feedback message */}
+        {feedback && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+              feedback.type === 'error'
+                ? 'border-rose-500/40 bg-rose-500/15 text-rose-200'
+                : 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+            }`}
+          >
+            {feedback.text}
+          </div>
+        )}
+
+        {/* 4. Central Interactive Area: Triples Modes OR Touch Animalitos Board */}
+        {centerMode === 'triples' ? (
+          <section className="rounded-xl border border-indigo-400/30 bg-[#161426] p-3 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-white">Modalidad de Triples</span>
+              {tripleSpecialMode && (
+                <button
+                  type="button"
+                  onClick={() => setTripleSpecialMode('')}
+                  className="rounded-md border border-indigo-400/35 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-bold text-indigo-100"
+                >
+                  Modo Directo
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  {id: 'serie', label: 'Serie'},
+                  {id: 'permuta', label: 'Permuta'},
+                  {id: 'punta_cola', label: 'Punta y Cola'},
+                  {id: 'barrida', label: 'Barrida'},
+                  {id: 'terminal_auto', label: terminalAutoActive ? 'Auto: Activo' : 'Terminal Auto'},
+                  {id: 'terminales', label: 'Terminales'},
+                  {id: 'extremo', label: 'Extremo'},
+                ] as const
+              ).map((btn) => {
+                const isActive =
+                  btn.id === 'terminal_auto' ? terminalAutoActive : tripleSpecialMode === btn.id;
+                return (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => toggleTripleSpecialMode(btn.id)}
+                    className={`min-h-[44px] rounded-xl border px-3 py-2 text-left text-xs font-bold transition-colors ${
+                      isActive
+                        ? 'border-indigo-400 bg-indigo-500/25 text-white'
+                        : 'border-white/10 bg-[#1d1a33] text-slate-200'
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#111524] px-3 py-2 text-[11px] text-slate-300">
+              {tripleSpecialMode === 'permuta'
+                ? 'Permuta: escribe 3 dígitos (ej: 123) para generar sus combinaciones.'
+                : tripleSpecialMode === 'serie'
+                ? 'Serie: escribe 2 dígitos (ej: 25) para jugar 025..925.'
+                : tripleSpecialMode === 'punta_cola'
+                ? 'Punta y Cola: escribe 3 dígitos (ej: 456).'
+                : tripleSpecialMode === 'barrida'
+                ? 'Barrida: escribe un rango (ej: 100-110) o decena (12).'
+                : tripleSpecialMode === 'terminales'
+                ? 'Terminales: extrae o juega terminales de 2 dígitos.'
+                : tripleSpecialMode === 'extremo'
+                ? 'Extremo: escribe 2 dígitos extremos (ej: 1 3).'
+                : 'Modo directo: escribe el triple (ej: 123) arriba y toca Agregar.'}
+            </div>
+          </section>
+        ) : (
+          <section className="rounded-xl border border-white/15 bg-[#111724] p-2.5 space-y-2">
+            {/* Quick product switch for board */}
+            {modeProducts.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setFilterProductId('all')}
+                  className={`min-h-[34px] shrink-0 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap ${
+                    filterProductId === 'all'
+                      ? 'bg-emerald-500 text-white'
+                      : 'bg-[#182032] text-slate-300'
+                  }`}
+                >
+                  Todas
+                </button>
+                {modeProducts.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setFilterProductId(p.id);
+                      setLastInteractedProductId(p.id);
+                    }}
+                    className={`min-h-[34px] shrink-0 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap ${
+                      filterProductId === p.id
+                        ? 'bg-emerald-500 text-white'
+                        : 'bg-[#182032] text-slate-300'
+                    }`}
+                  >
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between text-xs text-slate-300">
+              <span className="truncate font-bold text-white">{boardModel.productName}</span>
+              <span className="shrink-0 font-mono text-[11px] text-emerald-300 tabular-nums">
+                {boardModel.exactCount} figuras
+              </span>
+            </div>
+
+            {/* Combo / Tripleta progress bar on mobile */}
+            {isComboModeActive && (
+              <div className="space-y-2 rounded-xl border border-amber-400/35 bg-[#171c2e] p-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-amber-300">
+                    Tripleta ({comboSlots.length}/{requiredComboCount})
+                  </span>
+                  {comboSlots.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setComboSlots([])}
+                      className="font-semibold text-rose-300"
+                    >
+                      Limpiar
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {Array.from({length: requiredComboCount}).map((_, idx) => {
+                    const tok = comboSlots[idx];
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        disabled={!tok}
+                        onClick={() =>
+                          tok &&
+                          setComboSlots((prev) => prev.filter((_, slotIdx) => slotIdx !== idx))
+                        }
+                        className={`min-h-[44px] rounded-lg border px-2 py-1 text-left ${
+                          tok
+                            ? 'border-amber-400/60 bg-amber-500/15 text-white'
+                            : 'border-dashed border-white/15 bg-[#111524] text-slate-500'
+                        }`}
+                      >
+                        <div className="font-mono text-xs font-extrabold tabular-nums">
+                          {tok ? `#${tok}` : `Sel. ${idx + 1}`}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  disabled={comboSlots.length !== requiredComboCount}
+                  onClick={() => addComboPlay(comboSlots)}
+                  className="btn-emerald min-h-[44px] w-full rounded-lg border border-emerald-400/30 px-3 py-2 text-xs font-bold text-white disabled:opacity-45"
+                >
+                  Agregar Tripleta al Ticket
+                </button>
+              </div>
+            )}
+
+            {/* 0 / 00 Top Touch Row */}
+            {(boardModel.zero || boardModel.doubleZero) && (
+              <div
+                className={`grid gap-1.5 ${
+                  boardModel.zero && boardModel.doubleZero ? 'grid-cols-2' : 'grid-cols-1'
+                }`}
+              >
+                {[boardModel.zero, boardModel.doubleZero]
+                  .filter((entry): entry is AnimalitoEntry => Boolean(entry))
+                  .map((entry) => {
+                    const count = countAnimalInSlip(entry.number);
+                    const comboIdx = comboSlots.indexOf(entry.number);
+                    return (
+                      <button
+                        key={entry.number}
+                        type="button"
+                        onClick={() => handleBoardClick(entry.number)}
+                        className={`flex min-h-[52px] items-center justify-between rounded-xl border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
+                          comboIdx >= 0
+                            ? 'border-amber-400 bg-amber-500/20 text-white'
+                            : count > 0
+                            ? 'border-emerald-400 bg-emerald-500/20 text-white'
+                            : 'border-white/10 bg-[#182032] text-slate-100'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          {entry.image_url?.trim() && (
+                            <img
+                              src={entry.image_url}
+                              alt={entry.name}
+                              referrerPolicy="no-referrer"
+                              className="h-8 w-8 shrink-0 rounded-full border border-indigo-400/50 object-cover"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-mono text-base font-extrabold leading-none tabular-nums">
+                              {entry.number}
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] font-semibold text-slate-300">
+                              {entry.name}
+                            </div>
+                          </div>
+                        </div>
+                        {comboIdx >= 0 ? (
+                          <span className="font-mono text-xs font-extrabold text-amber-300">
+                            #{comboIdx + 1}
+                          </span>
+                        ) : (
+                          count > 0 && (
+                            <span className="font-mono text-xs font-extrabold text-emerald-300 tabular-nums">
+                              x{count}
+                            </span>
+                          )
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+
+            {/* Comodines */}
+            {boardModel.comodines.length > 0 && (
+              <div className="grid grid-cols-2 gap-1.5">
+                {boardModel.comodines.map((entry) => {
+                  const count = countAnimalInSlip(entry.number);
+                  const comboIdx = comboSlots.indexOf(entry.number);
+                  return (
+                    <button
+                      key={entry.number}
+                      type="button"
+                      onClick={() => handleBoardClick(entry.number)}
+                      className={`flex min-h-[52px] items-center justify-between rounded-xl border px-3 py-2 text-left active:scale-[0.98] ${
+                        comboIdx >= 0
+                          ? 'border-amber-400 bg-amber-500/20 text-white'
+                          : count > 0
+                          ? 'border-emerald-400 bg-emerald-500/20 text-white'
+                          : 'border-amber-400/30 bg-[#1b2234] text-amber-100'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono text-sm font-extrabold text-amber-300 tabular-nums">
+                          {entry.number}
+                        </div>
+                        <div className="truncate text-[10px] font-semibold text-slate-200">
+                          {entry.name}
+                        </div>
+                      </div>
+                      {comboIdx >= 0 ? (
+                        <span className="font-mono text-xs font-extrabold text-amber-300">
+                          #{comboIdx + 1}
+                        </span>
+                      ) : (
+                        count > 0 && (
+                          <span className="font-mono text-xs font-extrabold text-emerald-300 tabular-nums">
+                            x{count}
+                          </span>
+                        )
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Main 3-Column Touch Grid */}
+            <div className="grid grid-cols-3 gap-1.5">
+              {boardModel.mainEntries.map((animal) => {
+                const count = countAnimalInSlip(animal.number);
+                const comboIdx = comboSlots.indexOf(animal.number);
+                const hasImg = Boolean(animal.image_url?.trim());
+                return (
+                  <button
+                    key={animal.number}
+                    type="button"
+                    onClick={() => handleBoardClick(animal.number)}
+                    className={`relative flex min-h-[54px] transition-colors active:scale-[0.97] ${
+                      hasImg
+                        ? 'flex-col items-center justify-center rounded-xl border px-1.5 py-2 text-center'
+                        : 'items-center justify-between rounded-xl border px-2.5 py-2 text-left'
+                    } ${
+                      comboIdx >= 0
+                        ? 'border-amber-400 bg-amber-500/20 text-white'
+                        : count > 0
+                        ? 'border-emerald-400 bg-emerald-500/20 text-white'
+                        : 'border-white/10 bg-[#182032] text-slate-100'
+                    }`}
+                  >
+                    {hasImg ? (
+                      <>
+                        <div className="h-9 w-9 overflow-hidden rounded-full border border-indigo-400/50 bg-[#0d1322]">
+                          <img
+                            src={animal.image_url!}
+                            alt={animal.name}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                        <div className="mt-1 font-mono text-xs font-extrabold leading-none text-white tabular-nums">
+                          {animal.number}
+                        </div>
+                        <div className="mt-0.5 w-full truncate text-[9px] font-semibold text-slate-300">
+                          {animal.name}
+                        </div>
+                        {comboIdx >= 0 ? (
+                          <span className="absolute right-1.5 top-1 font-mono text-[10px] font-extrabold text-amber-300">
+                            #{comboIdx + 1}
+                          </span>
+                        ) : (
+                          count > 0 && (
+                            <span className="absolute right-1.5 top-1 font-mono text-[10px] font-extrabold text-emerald-300 tabular-nums">
+                              x{count}
+                            </span>
+                          )
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="min-w-0">
+                          <div className="font-mono text-sm font-extrabold leading-tight text-white tabular-nums">
+                            {animal.number}
+                          </div>
+                          <div className="truncate text-[10px] font-medium leading-tight text-slate-300">
+                            {animal.name}
+                          </div>
+                        </div>
+                        {comboIdx >= 0 ? (
+                          <span className="ml-1 shrink-0 font-mono text-[10px] font-extrabold text-amber-300">
+                            #{comboIdx + 1}
+                          </span>
+                        ) : (
+                          count > 0 && (
+                            <span className="ml-1 shrink-0 font-mono text-[11px] font-extrabold text-emerald-300 tabular-nums">
+                              x{count}
+                            </span>
+                          )
+                        )}
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 5. Quick Taquilla Actions Row */}
+        <div className="grid grid-cols-4 gap-2">
+          <button
+            type="button"
+            onClick={() => openActionModal('pagar')}
+            className="flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl border border-white/10 bg-[#1a1f33] px-1 py-1.5 text-[11px] font-bold text-slate-200"
+          >
+            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+            Pagar
+          </button>
+          <button
+            type="button"
+            onClick={() => openActionModal('anula')}
+            className="flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl border border-white/10 bg-[#1a1f33] px-1 py-1.5 text-[11px] font-bold text-slate-200"
+          >
+            <Ban className="h-4 w-4 text-rose-400" />
+            Anular
+          </button>
+          <button
+            type="button"
+            onClick={() => openActionModal('traer')}
+            className="flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl border border-white/10 bg-[#1a1f33] px-1 py-1.5 text-[11px] font-bold text-slate-200"
+          >
+            <Search className="h-4 w-4 text-indigo-300" />
+            Traer
+          </button>
+          {lastSoldTicket ? (
+            <button
+              type="button"
+              onClick={() => onPrintTicket(lastSoldTicket)}
+              className="flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-1 py-1.5 text-[11px] font-bold text-emerald-200"
+            >
+              <MessageCircle className="h-4 w-4" />
+              Último
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setMobileTicketSheetOpen(true)}
+              className="flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl border border-white/10 bg-[#1a1f33] px-1 py-1.5 text-[11px] font-bold text-slate-200"
+            >
+              <Printer className="h-4 w-4 text-slate-300" />
+              Ticket ({plays.length})
+            </button>
+          )}
+        </div>
       </div>
 
       {/* =====================================================================
-          COLUMN 1: MODALIDADES DE TRIPLES (DINAMICO) O TABLERO DE ANIMALITOS
+          DESKTOP 3-COLUMN POS (>= 1024px) - PRESERVED INTACT
           ===================================================================== */}
-      {centerMode === 'triples' ? (
-        <section
-          className={`${
-            mobilePane === 'tablero' ? 'flex' : 'hidden'
-          } flex-col justify-between rounded-xl border border-indigo-400/35 bg-[#161426] p-3 lg:col-span-4 lg:flex`}
-        >
+      <div className="hidden lg:grid lg:grid-cols-12 lg:gap-3">
+        {/* =====================================================================
+            COLUMN 1: MODALIDADES DE TRIPLES (DINAMICO) O TABLERO DE ANIMALITOS
+            ===================================================================== */}
+        {centerMode === 'triples' ? (
+          <section className="flex flex-col justify-between rounded-xl border border-indigo-400/35 bg-[#161426] p-3 lg:col-span-4">
           <div className="space-y-2.5">
             {(
               [
@@ -1626,11 +2258,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           </div>
         </section>
       ) : (
-        <section
-          className={`${
-            mobilePane === 'tablero' ? 'flex' : 'hidden'
-          } flex-col rounded-xl border border-white/15 bg-[#111724] p-2 lg:col-span-4 lg:flex`}
-        >
+        <section className="flex flex-col rounded-xl border border-white/15 bg-[#111724] p-2 lg:col-span-4">
           <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#151c2e] px-2.5 py-1 text-[11px]">
             <span className="truncate font-bold text-slate-100">{boardModel.productName}</span>
             <span className="shrink-0 font-mono font-semibold text-emerald-300 tabular-nums">
@@ -1871,11 +2499,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       {/* =====================================================================
           COLUMN 2: CAPTURA RAPIDA + LISTA UNIFICADA DE SORTEOS + 4 BOTONES
           ===================================================================== */}
-      <section
-        className={`${
-          mobilePane === 'loterias' ? 'flex' : 'hidden'
-        } flex-col overflow-hidden rounded-xl border border-indigo-400/40 bg-[#1e2235] lg:col-span-4 lg:flex`}
-      >
+      <section className="flex flex-col overflow-hidden rounded-xl border border-indigo-400/40 bg-[#1e2235] lg:col-span-4">
         {/* Top Green Entry Strip (No. / Monto / +) */}
         <form
           onSubmit={handleQuickFormSubmit}
@@ -2301,11 +2925,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       {/* =====================================================================
           COLUMN 3: TICKET SLIP + GRADIENT TOTAL/JUGADAS BANNER + VENDER (F2)
           ===================================================================== */}
-      <section
-        className={`${
-          mobilePane === 'ticket' ? 'flex' : 'hidden'
-        } flex-col overflow-hidden rounded-xl border border-white/10 bg-[#181c2c] lg:col-span-4 lg:flex`}
-      >
+      <section className="flex flex-col overflow-hidden rounded-xl border border-white/10 bg-[#181c2c] lg:col-span-4">
         {/* Ticket Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pt-3 pb-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -2482,6 +3102,270 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         </div>
       </section>
 
+      </div>
+
+      {/* =====================================================================
+          MOBILE STICKY CHECKOUT BAR (ABOVE BOTTOM NAV, ONLY WHEN PLAYS > 0)
+          ===================================================================== */}
+      {plays.length > 0 && (
+        <div className="fixed inset-x-0 bottom-14 z-20 border-t border-white/15 bg-[#151a2c]/95 px-3 py-2 backdrop-blur-md lg:hidden">
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileTicketSheetOpen(true)}
+              className="min-w-0 flex-1 text-left"
+            >
+              <div className="text-[11px] font-semibold text-indigo-300">
+                {plays.length} {plays.length === 1 ? 'jugada' : 'jugadas'} · Ver detalle
+              </div>
+              <div className="font-mono text-base font-extrabold text-white tabular-nums">
+                {formatMoney(totalAmount, currencyOverride)}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              disabled={selling}
+              onClick={handleSellTicket}
+              className="btn-emerald inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-emerald-400/30 px-5 py-2 text-xs font-extrabold text-white disabled:opacity-50"
+            >
+              <Printer className="h-4 w-4" />
+              {selling ? 'Vendiendo...' : 'Vender'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MOBILE BOTTOM SHEET: LOTERÍAS Y HORARIOS
+          ===================================================================== */}
+      {mobileDrawsSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-end bg-black/70 backdrop-blur-xs lg:hidden"
+        >
+          <div className="flex max-h-[85vh] w-full flex-col rounded-t-2xl border-t border-white/15 bg-[#171b2d] text-slate-100 shadow-2xl">
+            <div className="mx-auto my-2 h-1 w-10 rounded-full bg-white/20" />
+            <div className="flex items-center justify-between border-b border-white/10 px-4 pb-3">
+              <div>
+                <h3 className="font-display text-sm font-bold text-white">Loterías y Horarios</h3>
+                <p className="text-[11px] text-slate-400">
+                  {selectedDrawOptions.length} sorteos seleccionados
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileDrawsSheetOpen(false)}
+                className="min-h-[40px] rounded-lg bg-emerald-600 px-4 text-xs font-bold text-white"
+              >
+                Listo
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#121624] px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleAllOpen}
+                  className={`min-h-[36px] rounded-lg border px-3 text-xs font-bold ${
+                    allOpenChecked
+                      ? 'border-indigo-400 bg-indigo-500/25 text-white'
+                      : 'border-white/15 bg-white/5 text-slate-200'
+                  }`}
+                >
+                  Todos
+                </button>
+                {(['M', 'T', 'N'] as const).map((period) => (
+                  <button
+                    key={period}
+                    type="button"
+                    onClick={() => togglePeriod(period)}
+                    className={`min-h-[36px] min-w-[36px] rounded-lg border px-2.5 text-xs font-bold ${
+                      periodChecks[period]
+                        ? 'border-indigo-400 bg-indigo-500/25 text-white'
+                        : 'border-white/15 bg-white/5 text-slate-200'
+                    }`}
+                  >
+                    {period}
+                  </button>
+                ))}
+              </div>
+              {selectedDrawKeys.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedDrawKeys([]);
+                    setPeriodChecks({M: false, T: false, N: false});
+                  }}
+                  className="text-xs font-semibold text-rose-300"
+                >
+                  Limpiar
+                </button>
+              )}
+            </div>
+
+            <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+              {groupedVisibleDraws.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-400">
+                  No hay sorteos disponibles para esta categoría.
+                </p>
+              ) : (
+                groupedVisibleDraws.map((group) => {
+                  const selectedCount = group.openKeys.filter((k) =>
+                    selectedDrawKeys.includes(k)
+                  ).length;
+                  const allGroupChecked =
+                    group.openKeys.length > 0 && selectedCount === group.openKeys.length;
+                  return (
+                    <div
+                      key={group.product.id}
+                      className="overflow-hidden rounded-xl border border-white/10 bg-[#121624]"
+                    >
+                      <div className="flex items-center justify-between border-b border-white/10 px-3 py-2.5">
+                        <span className="truncate text-xs font-bold text-white">
+                          {group.product.name} · {selectedCount}/{group.openKeys.length}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={group.openKeys.length === 0}
+                          onClick={() => toggleProductDraws(group.openKeys)}
+                          className="min-h-[32px] rounded-lg px-2.5 text-xs font-bold text-emerald-300 disabled:opacity-40"
+                        >
+                          {allGroupChecked ? 'Quitar todo' : 'Todas'}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 p-2">
+                        {group.options.map((opt) => {
+                          const checked = selectedDrawKeys.includes(opt.key) && !opt.closed;
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              disabled={opt.closed}
+                              onClick={() => toggleDrawKey(opt.key)}
+                              className={`min-h-[42px] rounded-lg border px-2 py-1.5 font-mono text-xs font-bold tabular-nums ${
+                                opt.closed
+                                  ? 'border-white/5 bg-white/[0.02] text-slate-600 line-through'
+                                  : checked
+                                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                                  : 'border-white/10 bg-[#181d2f] text-slate-200'
+                              }`}
+                            >
+                              {formatDrawTime12h(opt.draw_time)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MOBILE BOTTOM SHEET: TICKET SLIP DETALLADO
+          ===================================================================== */}
+      {mobileTicketSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-end bg-black/75 backdrop-blur-xs lg:hidden"
+        >
+          <div className="flex max-h-[88vh] w-full flex-col rounded-t-2xl border-t border-white/15 bg-[#171b2d] text-slate-100 shadow-2xl">
+            <div className="mx-auto my-2 h-1 w-10 rounded-full bg-white/20" />
+            <div className="flex items-center justify-between border-b border-white/10 px-4 pb-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-white">
+                  Ticket actual ({plays.length})
+                </h3>
+                <p className="font-mono text-xs text-emerald-300 tabular-nums">
+                  Total: {formatMoney(totalAmount, currencyOverride)}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {plays.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPlays([])}
+                    className="min-h-[38px] rounded-lg border border-rose-500/30 bg-rose-500/15 px-3 text-xs font-bold text-rose-200"
+                  >
+                    Limpiar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMobileTicketSheetOpen(false)}
+                  aria-label="Cerrar ticket"
+                  className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 divide-y divide-white/[0.06] overflow-y-auto px-4">
+              {plays.length === 0 ? (
+                <p className="py-10 text-center text-xs text-slate-400">
+                  No hay jugadas agregadas todavía. Toca un animalito o agrega un número para comenzar.
+                </p>
+              ) : (
+                plays.map((p) => (
+                  <div key={p.key} className="flex items-center justify-between gap-3 py-3 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-white">
+                        <span className="font-mono text-emerald-300">#{p.animal_number}</span>{' '}
+                        {p.animal_name}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {p.product_name} · {formatDrawTime12h(p.draw_time)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono text-sm font-bold text-white tabular-nums">
+                        {formatMoney(p.amount, p.currency)}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Quitar jugada"
+                        onClick={() => setPlays((prev) => prev.filter((x) => x.key !== p.key))}
+                        className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg bg-rose-500/15 text-rose-300"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="border-t border-white/10 bg-[#121624] p-4 space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-300">
+                <span>Premio potencial máx.</span>
+                <span className="font-mono font-bold text-emerald-300 tabular-nums">
+                  {formatMoney(maxPotentialPrize, currencyOverride)}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={plays.length === 0 || selling}
+                onClick={async () => {
+                  await handleSellTicket();
+                  setMobileTicketSheetOpen(false);
+                }}
+                className="btn-emerald flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/30 px-4 py-3 text-sm font-extrabold text-white disabled:opacity-50"
+              >
+                <Printer className="h-4 w-4" />
+                {selling ? 'Registrando Ticket...' : 'Vender Ticket'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* =====================================================================
           MODAL UNIFICADO PARA ANULA / PAGAR / TRAER / RESULTADOS
           ===================================================================== */}
@@ -2656,57 +3540,6 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
           </div>
         </div>
       )}
-      {/* Mobile Sticky Bottom Checkout Bar */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/15 bg-[#121726]/95 px-3 py-2 backdrop-blur-md lg:hidden">
-        {feedback && (
-          <div
-            className={`mb-1.5 truncate rounded px-2 py-1 text-[11px] font-medium ${
-              feedback.type === 'error'
-                ? 'bg-rose-500/20 text-rose-200'
-                : 'bg-emerald-500/20 text-emerald-200'
-            }`}
-          >
-            {feedback.text}
-          </div>
-        )}
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setMobilePane('ticket')}
-            className="min-w-0 text-left"
-          >
-            <div className="text-[10px] font-semibold uppercase text-slate-400">
-              {plays.length} {plays.length === 1 ? 'jugada' : 'jugadas'}
-            </div>
-            <div className="font-mono text-sm font-extrabold text-white tabular-nums">
-              {formatMoney(totalAmount, currencyOverride)}
-            </div>
-          </button>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {lastSoldTicket && (
-              <button
-                type="button"
-                onClick={() => void shareTicketViaWhatsApp(lastSoldTicket, printerSettings, 'whatsapp')}
-                title="Enviar último ticket por WhatsApp"
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-600/25 px-2.5 py-2 text-xs font-bold text-emerald-200"
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-                WA
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={plays.length === 0 || selling}
-              onClick={handleSellTicket}
-              className="btn-emerald inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              {selling ? 'Vendiendo...' : 'Vender Ticket'}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </>
   );
 };
