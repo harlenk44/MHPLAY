@@ -26,7 +26,6 @@ import {
   formatDrawTime12h,
   formatMoney,
   formatPlayCombination,
-  getLocalTodayISO,
   getProductGameTypeCode,
   getProductGameTypeLabel,
   getRequiredSelections,
@@ -45,6 +44,7 @@ import {
   type Ticket,
   type TopeJugada,
 } from '../shared/animalitos';
+import {getCaracasCurrentTime, getCaracasTodayISO} from '../shared/resultsParser';
 
 interface DraftPlay {
   key: string;
@@ -93,6 +93,21 @@ function getTimePeriod(time24: string): 'M' | 'T' | 'N' {
   return 'N';
 }
 
+function parseTimeToMinutes(timeStr: string): number | null {
+  const clean = timeStr.trim().toUpperCase();
+  const match = /^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/.exec(clean);
+  if (!match) return null;
+  let h = Number.parseInt(match[1], 10);
+  const m = Number.parseInt(match[2], 10);
+  const ampm = match[3];
+  if (ampm === 'PM' && h < 12) h += 12;
+  if (ampm === 'AM' && h === 12) h = 0;
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return h * 60 + m;
+}
+
 export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   currentUser,
   permissions = DEFAULT_EFFECTIVE_PERMISSIONS,
@@ -104,7 +119,6 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   onOpenResultsTab,
 }) => {
   const canSellDollars = permissions.act_vender_dolares !== false;
-  const activeProducts = useMemo(() => products.filter((p) => p.active === 1), [products]);
   const agencies = useMemo(() => {
     const ags = nodes.filter((n) => n.role === 'agencia' && n.active === 1);
     return ags.length > 0 ? ags : [currentUser];
@@ -113,7 +127,31 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const [selectedAgencyId, setSelectedAgencyId] = useState<number>(
     currentUser.role === 'agencia' ? currentUser.id : agencies[0]?.id ?? currentUser.id
   );
-  const [drawDate, setDrawDate] = useState<string>(getLocalTodayISO());
+  const [bancaAllowedIds, setBancaAllowedIds] = useState<Set<number> | null>(null);
+  const [clockTick, setClockTick] = useState<number>(() => Date.now());
+
+  const selectedBancaId = useMemo<number | null>(() => {
+    if (currentUser.role === 'banca') return currentUser.id;
+    const agencyNode = nodes.find((n) => n.id === selectedAgencyId);
+    let cursor: HierarchyNode | undefined = agencyNode;
+    const visited = new Set<number>();
+    while (cursor && !visited.has(cursor.id)) {
+      visited.add(cursor.id);
+      if (cursor.role === 'banca') return cursor.id;
+      cursor = cursor.parent_id ? nodes.find((n) => n.id === cursor!.parent_id) : undefined;
+    }
+    return null;
+  }, [currentUser, nodes, selectedAgencyId]);
+
+  const activeProducts = useMemo(() => {
+    const base = products.filter((p) => p.active === 1);
+    if (bancaAllowedIds !== null) {
+      return base.filter((p) => bancaAllowedIds.has(p.id));
+    }
+    return base;
+  }, [products, bancaAllowedIds]);
+
+  const [drawDate, setDrawDate] = useState<string>(() => getCaracasTodayISO());
   const [selectedDrawKeys, setSelectedDrawKeys] = useState<string[]>([]);
   const [centerMode, setCenterMode] = useState<CenterMode>('animalitos');
   const [tripleSpecialMode, setTripleSpecialMode] = useState<TripleSpecialMode>('');
@@ -185,6 +223,46 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     }
   }, [agencies, currentUser, selectedAgencyId]);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setClockTick(now);
+      const todayCaracas = getCaracasTodayISO(new Date(now));
+      setDrawDate((prev) => (prev !== todayCaracas ? todayCaracas : prev));
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const canQueryBancaCatalog =
+      currentUser.role === 'superbanca' ||
+      currentUser.role === 'banca' ||
+      currentUser.role === 'ROLE_MASTER_ADMIN' ||
+      currentUser.role === 'ROLE_SUPERBANCA_MAESTRA';
+    if (!canQueryBancaCatalog || selectedBancaId === null) {
+      setBancaAllowedIds(null);
+      return;
+    }
+    api
+      .getBancaProducts(selectedBancaId)
+      .then((res) => {
+        if (cancelled) return;
+        const allowed = new Set(
+          res.products
+            .filter((bp) => bp.global_active && bp.superbanca_enabled && bp.enabled)
+            .map((bp) => bp.product_id)
+        );
+        setBancaAllowedIds(allowed);
+      })
+      .catch(() => {
+        if (!cancelled) setBancaAllowedIds(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser.role, selectedBancaId]);
+
   // Load draws & topes + silent auto-refresh of results every 60s
   useEffect(() => {
     let cancelled = false;
@@ -218,6 +296,21 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         .map((d) => `${d.product_id}__${d.draw_time}`)
     );
   }, [todayDraws, drawDate]);
+
+  const isDrawTimePassed = useCallback(
+    (drawTime: string, closeMinutesBefore?: number | null): boolean => {
+      const now = new Date(clockTick);
+      const caracasToday = getCaracasTodayISO(now);
+      if (drawDate < caracasToday) return true;
+      if (drawDate > caracasToday) return false;
+      const drawMinutes = parseTimeToMinutes(drawTime);
+      const nowMinutes = parseTimeToMinutes(getCaracasCurrentTime(now));
+      if (drawMinutes === null || nowMinutes === null) return false;
+      const closeBefore = Math.max(0, Number(closeMinutesBefore ?? 0) || 0);
+      return nowMinutes >= drawMinutes - closeBefore;
+    },
+    [clockTick, drawDate]
+  );
 
   const productMatchesMode = useCallback((product: LotteryProduct, mode: CenterMode): boolean => {
     if (mode === 'tripleta') return isTripletaProduct(product);
@@ -254,12 +347,13 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         const refClosed = product.producto_referencia_id
           ? closedSet.has(`${product.producto_referencia_id}__${time}`)
           : false;
+        const passed = isDrawTimePassed(time, product.close_minutes_before);
         list.push({
           key,
           product,
           draw_time: time,
           period: getTimePeriod(time),
-          closed: closedSet.has(key) || refClosed,
+          closed: closedSet.has(key) || refClosed || passed,
         });
       }
     }
@@ -269,7 +363,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       return a.draw_time.localeCompare(b.draw_time);
     });
     return list;
-  }, [activeProducts, closedSet]);
+  }, [activeProducts, closedSet, isDrawTimePassed]);
 
   const tripletaProducts = useMemo(
     () => activeProducts.filter((p) => isTripletaProduct(p)),
@@ -279,13 +373,25 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const modeProducts = useMemo(
     () =>
       activeProducts
-        .filter((p) => productMatchesMode(p, centerMode))
+        .filter(
+          (p) =>
+            productMatchesMode(p, centerMode) &&
+            allDrawOptions.some((o) => !o.closed && o.product.id === p.id)
+        )
         .sort((a, b) => a.name.localeCompare(b.name, 'es')),
-    [activeProducts, centerMode, productMatchesMode]
+    [activeProducts, allDrawOptions, centerMode, productMatchesMode]
   );
 
+  useEffect(() => {
+    if (filterProductId !== 'all' && !modeProducts.some((p) => p.id === filterProductId)) {
+      setFilterProductId('all');
+    }
+  }, [filterProductId, modeProducts]);
+
   const visibleDrawOptions = useMemo(() => {
-    const inMode = allDrawOptions.filter((opt) => productMatchesMode(opt.product, centerMode));
+    const inMode = allDrawOptions.filter(
+      (opt) => !opt.closed && productMatchesMode(opt.product, centerMode)
+    );
     if (filterProductId !== 'all') {
       return inMode.filter((opt) => opt.product.id === filterProductId);
     }
@@ -304,19 +410,14 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
         map.set(opt.product.id, group);
       }
       group.options.push(opt);
-      if (!opt.closed) {
-        group.openKeys.push(opt.key);
-      }
+      group.openKeys.push(opt.key);
     }
     return Array.from(map.values()).sort((a, b) =>
       a.product.name.localeCompare(b.product.name, 'es')
     );
   }, [visibleDrawOptions]);
 
-  const openDrawOptions = useMemo(
-    () => visibleDrawOptions.filter((o) => !o.closed),
-    [visibleDrawOptions]
-  );
+  const openDrawOptions = visibleDrawOptions;
 
   const switchCenterMode = (nextMode: CenterMode) => {
     setCenterMode(nextMode);
@@ -499,9 +600,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       filterProductId !== 'all'
         ? activeProducts.find((p) => p.id === filterProductId && p.animals.length > 0) ?? null
         : null;
-    const selectedProducts = allDrawOptions
-      .filter((o) => selectedDrawKeys.includes(o.key))
-      .map((o) => o.product);
+    const selectedProducts = selectedDrawOptions.map((o) => o.product);
     const selectedWithAnimals = selectedProducts.filter((p) => p.animals.length > 0);
     const lastSelectedProduct =
       lastInteractedProductId !== null
@@ -511,6 +610,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       filteredProduct ??
       lastSelectedProduct ??
       selectedWithAnimals[0] ??
+      openDrawOptions.find((o) => o.product.animals.length > 0)?.product ??
       activeProducts.find((p) => p.animals.length > 0) ??
       null;
 
@@ -539,7 +639,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
       mainEntries: numericEntries,
       comodines,
     };
-  }, [allDrawOptions, selectedDrawKeys, activeProducts, filterProductId, lastInteractedProductId]);
+  }, [selectedDrawOptions, openDrawOptions, activeProducts, filterProductId, lastInteractedProductId]);
 
   const toggleDrawKey = (key: string) => {
     const opt = allDrawOptions.find((o) => o.key === key);
@@ -656,14 +756,32 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
   const handleSyncPos = useCallback(async () => {
     if (syncingPos) return;
     setSyncingPos(true);
+    setClockTick(Date.now());
     try {
-      const [drawsRes, topesRes] = await Promise.all([
+      const canQueryBancaCatalog =
+        currentUser.role === 'superbanca' ||
+        currentUser.role === 'banca' ||
+        currentUser.role === 'ROLE_MASTER_ADMIN' ||
+        currentUser.role === 'ROLE_SUPERBANCA_MAESTRA';
+      const [drawsRes, topesRes, bancaCatalogRes] = await Promise.all([
         api.getDraws({date: drawDate}),
         api.getTopes(),
+        canQueryBancaCatalog && selectedBancaId !== null
+          ? api.getBancaProducts(selectedBancaId).catch(() => null)
+          : Promise.resolve(null),
         onTicketSold(),
       ]);
       setTodayDraws(drawsRes.draws);
       setTopes(topesRes.topes);
+      if (bancaCatalogRes) {
+        setBancaAllowedIds(
+          new Set(
+            bancaCatalogRes.products
+              .filter((bp) => bp.global_active && bp.superbanca_enabled && bp.enabled)
+              .map((bp) => bp.product_id)
+          )
+        );
+      }
       setFeedback({
         type: 'success',
         text: 'Productos, cupos y horarios sincronizados correctamente.',
@@ -676,7 +794,7 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
     } finally {
       setSyncingPos(false);
     }
-  }, [syncingPos, drawDate, onTicketSold]);
+  }, [syncingPos, drawDate, onTicketSold, currentUser.role, selectedBancaId]);
 
   const resolveTokenLabel = useCallback(
     (prod: LotteryProduct, rawToken: string): {valid: boolean; number: string; name: string; error?: string} => {
@@ -2842,22 +2960,19 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                   {!isCollapsed && (
                     <div className="divide-y divide-white/[0.04] p-1">
                       {group.options.map((opt) => {
-                        const checked = selectedDrawKeys.includes(opt.key) && !opt.closed;
+                        const checked = selectedDrawKeys.includes(opt.key);
                         return (
                           <label
                             key={opt.key}
-                            className={`flex items-center justify-between rounded px-2 py-1 text-xs transition-colors ${
-                              opt.closed
-                                ? 'cursor-not-allowed text-slate-500 line-through opacity-60'
-                                : checked
-                                ? 'cursor-pointer bg-indigo-500/20 font-bold text-white'
-                                : 'cursor-pointer font-medium text-slate-200 hover:bg-white/[0.06]'
+                            className={`flex cursor-pointer items-center justify-between rounded px-2 py-1 text-xs transition-colors ${
+                              checked
+                                ? 'bg-indigo-500/20 font-bold text-white'
+                                : 'font-medium text-slate-200 hover:bg-white/[0.06]'
                             }`}
                           >
                             <span className="flex items-center gap-2 truncate">
                               <input
                                 type="checkbox"
-                                disabled={opt.closed}
                                 checked={checked}
                                 onChange={() => toggleDrawKey(opt.key)}
                                 className="h-4 w-4 accent-indigo-500"
@@ -2869,11 +2984,6 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                                 </span>
                               </span>
                             </span>
-                            {opt.closed && (
-                              <span className="ml-2 shrink-0 font-mono text-[11px] text-slate-400">
-                                Cerrado
-                              </span>
-                            )}
                           </label>
                         );
                       })}
@@ -3237,17 +3347,14 @@ export const TaquillaPOS: React.FC<TaquillaPOSProps> = ({
                       </div>
                       <div className="grid grid-cols-3 gap-1.5 p-2">
                         {group.options.map((opt) => {
-                          const checked = selectedDrawKeys.includes(opt.key) && !opt.closed;
+                          const checked = selectedDrawKeys.includes(opt.key);
                           return (
                             <button
                               key={opt.key}
                               type="button"
-                              disabled={opt.closed}
                               onClick={() => toggleDrawKey(opt.key)}
                               className={`min-h-[42px] rounded-lg border px-2 py-1.5 font-mono text-xs font-bold tabular-nums ${
-                                opt.closed
-                                  ? 'border-white/5 bg-white/[0.02] text-slate-600 line-through'
-                                  : checked
+                                checked
                                   ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
                                   : 'border-white/10 bg-[#181d2f] text-slate-200'
                               }`}

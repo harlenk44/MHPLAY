@@ -51,7 +51,7 @@ export default function TaquillaApp() {
     setWorkspaceError(null);
     const [hResult, pResult, prResult, permResult] = await Promise.allSettled([
       api.getHierarchy(),
-      api.getProductsLite(),
+      api.getProducts().catch(() => api.getProductsLite()),
       api.getPrinterSettings(),
       api.getMyPermissions(),
     ]);
@@ -73,11 +73,12 @@ export default function TaquillaApp() {
 
     if (pResult.status === 'fulfilled') {
       const pVal = pResult.value as {products?: LotteryProduct[]} | LotteryProduct[] | null;
-      const nextProducts = Array.isArray(pVal)
+      const rawProducts = Array.isArray(pVal)
         ? pVal
         : Array.isArray(pVal?.products)
         ? pVal.products
         : [];
+      const nextProducts = rawProducts.filter((prod) => prod.active === 1);
       setProducts(nextProducts);
 
       const productsNeedingImages = nextProducts.filter((prod) =>
@@ -199,7 +200,8 @@ export default function TaquillaApp() {
 
   const bumpRefresh = useCallback(async () => {
     setRefreshSignal((s) => s + 1);
-  }, []);
+    await loadWorkspaceData();
+  }, [loadWorkspaceData]);
 
   return (
     <>
