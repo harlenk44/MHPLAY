@@ -2207,7 +2207,7 @@ export const HierarchyPanel: React.FC<HierarchyPanelProps> = ({
           )}
 
           {/* Monitor en vivo de números más jugados hoy en tu rama */}
-          {permissions.act_monitor_cupos && (
+          {permissions.act_monitor_cupos && currentUser.role === 'ROLE_MASTER_ADMIN' && (
             <div className="space-y-3 border-t border-white/10 pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
